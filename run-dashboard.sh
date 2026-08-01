@@ -12,5 +12,13 @@ set -a
 source "$root/.env"
 set +a
 
-exec /usr/bin/python3 "$root/dashboard.py"
+python_bin="${AI_TERMINAL_PYTHON_BIN:-}"
+if [[ -z "$python_bin" ]]; then
+    python_bin="$(command -v python3 || true)"
+fi
+if [[ ! -x "$python_bin" ]]; then
+    printf 'python3 executable is unavailable.\n' >&2
+    exit 1
+fi
 
+exec "$python_bin" "$root/dashboard.py"

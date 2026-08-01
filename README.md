@@ -13,7 +13,7 @@ endorsed by OpenAI, Anthropic, Tailscale, or Microsoft.
 
 Features include:
 
-- WSL and Windows Codex/Claude launchers
+- native macOS, WSL, and Windows Codex/Claude launchers
 - multiple independent sessions
 - project-aware continuation of the 10 most recent Codex and Claude conversations
 - project picker, cloning, renaming, reconnecting, and ending sessions
@@ -23,10 +23,38 @@ Features include:
 
 ## Quick start for friends
 
-You need a Windows laptop with WSL, plus your own Tailscale and Codex and/or
-Claude accounts.
+You need a Mac or a Windows laptop with WSL, plus your own Tailscale and Codex
+and/or Claude accounts.
 
-1. Download this repo and open its folder from WSL.
+### macOS
+
+1. Install the local dependencies:
+
+   ```bash
+   brew install python tmux ttyd
+   ```
+
+2. Install Tailscale, Codex, and/or Claude, then authenticate each CLI locally.
+3. Clone this repository under `~/projects`, then install and start it:
+
+   ```bash
+   chmod +x install.sh uninstall.sh run-dashboard.sh attach-session
+   ./install.sh
+   ```
+
+   The installer creates a private `.env`, restricts proxied requests to the
+   current Tailscale login, installs four user LaunchAgents, and prints private
+   Tailscale Serve commands for HTTPS port 9443. It does not replace existing
+   Serve routes on ports 443 or 8443.
+
+4. Run the printed Tailscale command, then open the HTTPS address with
+   `:9443` from your Tailscale-connected phone or iPad. The entire remote app
+   passes through the exact-identity proxy; ports 7681, 7682, and 7690 remain
+   loopback-only.
+
+### Windows with WSL
+
+1. Download this repo and open its folder from Ubuntu WSL.
 2. Install the small Linux dependencies:
 
    ```bash
@@ -68,22 +96,24 @@ resumes the exact conversation you tap, without opening a terminal picker.
 
 ## Security model
 
-This is a private remote shell, not a public website. It has no application
-login. Run both services on loopback and expose them only through Tailscale
-Serve with access limited to the intended user/device. Never use Tailscale
-Funnel or public port forwarding. Read [SECURITY.md](SECURITY.md) before setup.
+This is a private remote shell, not a public website. Run every service on
+loopback and expose it only through Tailscale Serve. On macOS, the installer
+adds an identity-checking proxy for the writable terminal and restricts both
+the dashboard and terminal to the Tailscale login that ran the installer.
+Still restrict the host with Tailscale policy, and never use Tailscale Funnel
+or public port forwarding. Read [SECURITY.md](SECURITY.md) before setup.
 
 Install this on the laptop whose terminals will be controlled. Do not give a
 recipient access to somebody else's existing installation.
 
 ## Requirements
 
-- Windows with WSL and systemd enabled
-- Python 3, tmux, and ttyd inside WSL
-- Tailscale installed inside WSL and signed into the recipient's tailnet
+- macOS with Homebrew, or Windows with Ubuntu WSL and systemd enabled
+- Python 3, tmux, and ttyd on the host running the dashboard
+- Tailscale installed on that host and signed into the recipient's tailnet
 - Codex and/or Claude installed and already authenticated on that laptop
 
-On Ubuntu/Debian WSL:
+On Ubuntu WSL:
 
 ```bash
 sudo apt update
@@ -96,26 +126,26 @@ credential folders.
 
 ## Setup
 
-From WSL:
+On macOS, run `./install.sh`; it creates a working `.env` from the current
+Homebrew and home-directory paths. On WSL, create the configuration first:
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env`, replacing `YOUR_WINDOWS_USER` and adjusting the project paths.
-Then:
+Replace `YOUR_WINDOWS_USER` and adjust the project paths, then:
 
 ```bash
 chmod +x install.sh uninstall.sh run-dashboard.sh attach-session
 ./install.sh
 ```
 
-The installer creates three system services and prints the private Tailscale
-Serve commands:
+The WSL installer creates three system services and prints the private
+Tailscale Serve commands:
 
 ```bash
 sudo tailscale serve --https=443 --set-path=/ --bg 7690
-sudo tailscale serve --https=443 --set-path=/terminal --bg 7681
+sudo tailscale serve --https=443 --set-path=/terminal --bg http://127.0.0.1:7681/terminal
 tailscale serve status
 ```
 
@@ -124,6 +154,17 @@ iPad in the same tailnet. Use Tailscale access controls to restrict which
 identities or devices can reach the laptop.
 
 ## Checks
+
+On macOS:
+
+```bash
+launchctl print gui/$(id -u)/io.github.ai-terminal-remote-kit.dashboard
+launchctl print gui/$(id -u)/io.github.ai-terminal-remote-kit.ttyd
+launchctl print gui/$(id -u)/io.github.ai-terminal-remote-kit.terminal-proxy
+curl http://127.0.0.1:7690/health
+```
+
+On WSL:
 
 ```bash
 systemctl status ai-terminal-tmux ai-terminal-dashboard ai-terminal-ttyd

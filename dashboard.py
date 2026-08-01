@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
+import hmac
 import json
 import mimetypes
 import os
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -13,12 +15,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-
 HOST = os.environ.get("AI_TERMINAL_HOST", "127.0.0.1")
 PORT = int(os.environ.get("AI_TERMINAL_PORT", "7690"))
-PROJECTS = os.environ.get(
-    "AI_TERMINAL_PROJECTS", str(Path.home() / "projects")
-)
+PROJECTS = os.environ.get("AI_TERMINAL_PROJECTS", str(Path.home() / "projects"))
 PROJECTS_PATH = Path(PROJECTS).resolve()
 STATIC = Path(__file__).with_name("web")
 HISTORY_LINE_LIMIT = 50000
@@ -27,14 +26,38 @@ SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")
 CONVERSATION_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+TMUX_BIN = os.environ.get("AI_TERMINAL_TMUX_BIN", "/usr/bin/tmux")
+TMUX_FIELD_SEPARATOR = "__AI_TERMINAL_FIELD_7E3C9D__"
+ALLOWED_TAILSCALE_LOGIN = os.environ.get("AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN", "")
 WINDOWS_POWERSHELL = os.environ.get(
     "AI_TERMINAL_WINDOWS_POWERSHELL",
     "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
 )
 WINDOWS_PROJECTS = os.environ.get("AI_TERMINAL_WINDOWS_PROJECTS", "")
 WINDOWS_NPM_BIN = os.environ.get("AI_TERMINAL_WINDOWS_NPM_BIN", "")
-KINDS = {"wsl-codex", "wsl-claude", "windows-codex", "windows-claude"}
-WSL_COMMANDS = {
+KINDS = {
+    "macos-codex",
+    "macos-claude",
+    "wsl-codex",
+    "wsl-claude",
+    "windows-codex",
+    "windows-claude",
+}
+DEFAULT_KINDS = (
+    {"macos-codex", "macos-claude"}
+    if sys.platform == "darwin"
+    else {"wsl-codex", "wsl-claude", "windows-codex", "windows-claude"}
+)
+ENABLED_KINDS = {
+    kind.strip()
+    for kind in os.environ.get(
+        "AI_TERMINAL_ENABLED_KINDS", ",".join(sorted(DEFAULT_KINDS))
+    ).split(",")
+    if kind.strip()
+}
+if not ENABLED_KINDS or not ENABLED_KINDS <= KINDS:
+    raise RuntimeError("AI_TERMINAL_ENABLED_KINDS contains an unsupported launcher")
+SHELL_COMMANDS = {
     "wsl-codex": tuple(
         shlex.split(
             os.environ.get(
@@ -52,8 +75,25 @@ WSL_COMMANDS = {
             )
         )
     ),
+    "macos-codex": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_MACOS_CODEX_COMMAND",
+                "/bin/zsh -lc 'codex --no-alt-screen; exec /bin/zsh -l'",
+            )
+        )
+    ),
+    "macos-claude": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_MACOS_CLAUDE_COMMAND",
+                "/bin/zsh -lc 'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
+                "claude; exec /bin/zsh -l'",
+            )
+        )
+    ),
 }
-WSL_RESUME_COMMANDS = {
+SHELL_RESUME_COMMANDS = {
     "wsl-codex": tuple(
         shlex.split(
             os.environ.get(
@@ -72,6 +112,24 @@ WSL_RESUME_COMMANDS = {
             )
         )
     ),
+    "macos-codex": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_MACOS_CODEX_RESUME_COMMAND",
+                "/bin/zsh -lc 'codex resume {conversation} --no-alt-screen; "
+                "exec /bin/zsh -l'",
+            )
+        )
+    ),
+    "macos-claude": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_MACOS_CLAUDE_RESUME_COMMAND",
+                "/bin/zsh -lc 'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
+                "claude --resume {conversation}; exec /bin/zsh -l'",
+            )
+        )
+    ),
 }
 CONVERSATION_ROOTS = {
     "wsl-codex": Path(
@@ -83,6 +141,18 @@ CONVERSATION_ROOTS = {
     "wsl-claude": Path(
         os.environ.get(
             "AI_TERMINAL_WSL_CLAUDE_PROJECTS",
+            str(Path.home() / ".claude" / "projects"),
+        )
+    ),
+    "macos-codex": Path(
+        os.environ.get(
+            "AI_TERMINAL_MACOS_CODEX_SESSIONS",
+            str(Path.home() / ".codex" / "sessions"),
+        )
+    ),
+    "macos-claude": Path(
+        os.environ.get(
+            "AI_TERMINAL_MACOS_CLAUDE_PROJECTS",
             str(Path.home() / ".claude" / "projects"),
         )
     ),
@@ -99,7 +169,7 @@ SCROLL_LOCKS_GUARD = threading.Lock()
 
 def run_tmux(*args, check=True):
     return subprocess.run(
-        ("/usr/bin/tmux", *args),
+        (TMUX_BIN, *args),
         check=check,
         text=True,
         capture_output=True,
@@ -113,13 +183,18 @@ def scroll_lock(session_name):
 
 
 def scroll_state(session_name):
-    state = run_tmux(
-        "display-message",
-        "-p",
-        "-t",
-        session_name,
-        "#{pane_in_mode}\x1f#{scroll_position}\x1f#{history_size}",
-    ).stdout.strip().split("\x1f")
+    state = (
+        run_tmux(
+            "display-message",
+            "-p",
+            "-t",
+            session_name,
+            f"#{{pane_in_mode}}{TMUX_FIELD_SEPARATOR}"
+            f"#{{scroll_position}}{TMUX_FIELD_SEPARATOR}#{{history_size}}",
+        )
+        .stdout.strip()
+        .split(TMUX_FIELD_SEPARATOR)
+    )
     return {
         "copy_mode": state[0] == "1",
         "scroll_position": int(state[1] or 0),
@@ -145,13 +220,18 @@ def session_history(session_name, line_limit=HISTORY_LINE_LIMIT):
     if not re.fullmatch(r"%\d+", pane_id):
         raise ValueError("active pane not found")
 
-    state = run_tmux(
-        "display-message",
-        "-p",
-        "-t",
-        pane_id,
-        "#{history_size}\x1f#{pane_height}\x1f#{pane_width}\x1f#{pane_in_mode}",
-    ).stdout.strip().split("\x1f")
+    state = (
+        run_tmux(
+            "display-message",
+            "-p",
+            "-t",
+            pane_id,
+            f"#{{history_size}}{TMUX_FIELD_SEPARATOR}#{{pane_height}}"
+            f"{TMUX_FIELD_SEPARATOR}#{{pane_width}}{TMUX_FIELD_SEPARATOR}#{{pane_in_mode}}",
+        )
+        .stdout.strip()
+        .split(TMUX_FIELD_SEPARATOR)
+    )
     history_size = int(state[0] or 0)
     pane_height = int(state[1] or 0)
     pane_width = int(state[2] or 0)
@@ -183,7 +263,9 @@ def sessions():
     session_rows = run_tmux(
         "list-sessions",
         "-F",
-        "#{session_name}\x1f#{session_windows}\x1f#{session_attached}\x1f#{session_activity}",
+        f"#{{session_name}}{TMUX_FIELD_SEPARATOR}#{{session_windows}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{session_attached}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{session_activity}}",
         check=False,
     )
     if session_rows.returncode != 0:
@@ -193,12 +275,18 @@ def sessions():
         "list-panes",
         "-a",
         "-F",
-        "#{session_name}\x1f#{window_name}\x1f#{pane_active}\x1f#{pane_current_command}\x1f#{pane_dead}\x1f#{pane_current_path}\x1f#{pane_in_mode}\x1f#{scroll_position}",
+        f"#{{session_name}}{TMUX_FIELD_SEPARATOR}#{{window_name}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{pane_active}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{pane_current_command}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{pane_dead}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{pane_current_path}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{pane_in_mode}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{scroll_position}}",
         check=False,
     )
     active = {}
     for line in pane_rows.stdout.splitlines():
-        parts = line.split("\x1f")
+        parts = line.split(TMUX_FIELD_SEPARATOR)
         if len(parts) == 8 and (parts[2] == "1" or parts[0] not in active):
             active[parts[0]] = {
                 "window": parts[1],
@@ -211,7 +299,7 @@ def sessions():
 
     result = []
     for line in session_rows.stdout.splitlines():
-        parts = line.split("\x1f")
+        parts = line.split(TMUX_FIELD_SEPARATOR)
         if len(parts) != 4:
             continue
         name, windows, attached, activity = parts
@@ -230,6 +318,12 @@ def sessions():
         elif name.startswith("windows-claude"):
             process = "Windows · Claude"
             kind = "windows-claude"
+        elif name.startswith("macos-codex"):
+            process = "macOS · Codex"
+            kind = "macos-codex"
+        elif name.startswith("macos-claude"):
+            process = "macOS · Claude"
+            kind = "macos-claude"
         kind_option = run_tmux(
             "show-option", "-qv", "-t", name, "@ai_kind", check=False
         ).stdout.strip()
@@ -242,11 +336,15 @@ def sessions():
             "wsl-claude": "WSL · Claude",
             "windows-codex": "Windows · Codex",
             "windows-claude": "Windows · Claude",
+            "macos-codex": "macOS · Codex",
+            "macos-claude": "macOS · Claude",
         }.get(kind, process)
         project = project_option
         if not project:
             try:
-                project = str(Path(pane.get("cwd", PROJECTS)).resolve().relative_to(PROJECTS_PATH))
+                project = str(
+                    Path(pane.get("cwd", PROJECTS)).resolve().relative_to(PROJECTS_PATH)
+                )
             except ValueError:
                 project = "."
         if project in {"", "."}:
@@ -286,7 +384,9 @@ def project_path(project):
         raise ValueError("invalid project")
     if not target.is_dir():
         raise ValueError("project not found")
-    relative = "." if target == PROJECTS_PATH else str(target.relative_to(PROJECTS_PATH))
+    relative = (
+        "." if target == PROJECTS_PATH else str(target.relative_to(PROJECTS_PATH))
+    )
     return target, relative
 
 
@@ -403,6 +503,8 @@ def conversations(project="."):
     _, project = project_path(project)
     result = []
     for kind, root in CONVERSATION_ROOTS.items():
+        if kind not in ENABLED_KINDS:
+            continue
         if not root.is_dir() or (kind.startswith("windows-") and not WINDOWS_PROJECTS):
             continue
         if kind.endswith("codex"):
@@ -445,13 +547,13 @@ def session_command(kind, project, resume=False, conversation_id=None):
         raise ValueError("Choose a conversation to continue")
     if conversation_id and not CONVERSATION_ID_RE.fullmatch(conversation_id):
         raise ValueError("invalid conversation")
-    if kind in WSL_COMMANDS:
+    if kind in SHELL_COMMANDS:
         if resume:
             return tuple(
                 part.replace("{conversation}", conversation_id)
-                for part in WSL_RESUME_COMMANDS[kind]
+                for part in SHELL_RESUME_COMMANDS[kind]
             )
-        return WSL_COMMANDS[kind]
+        return SHELL_COMMANDS[kind]
     if not WINDOWS_PROJECTS or not WINDOWS_NPM_BIN:
         raise ValueError(
             "Windows launchers are not configured; set "
@@ -482,9 +584,11 @@ def session_command(kind, project, resume=False, conversation_id=None):
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        f"Set-Location -LiteralPath '{windows_project}'; "
-        f"{launch_prefix}"
-        f"& '{WINDOWS_NPM_BIN}\\{tool}'{launch_args}",
+        (
+            f"Set-Location -LiteralPath '{windows_project}'; "
+            f"{launch_prefix}"
+            f"& '{WINDOWS_NPM_BIN}\\{tool}'{launch_args}"
+        ),
     )
 
 
@@ -526,9 +630,7 @@ def attach_upload(session_name, filename, content_type, body):
         if not WINDOWS_PROJECTS:
             raise ValueError("Windows projects path is not configured")
         visible_path = (
-            WINDOWS_PROJECTS.rstrip("\\")
-            + "\\"
-            + str(relative).replace("/", "\\")
+            WINDOWS_PROJECTS.rstrip("\\") + "\\" + str(relative).replace("/", "\\")
         )
     else:
         visible_path = str(target)
@@ -544,9 +646,8 @@ def scroll_session(session_name, action, lines=5):
         raise ValueError("invalid session")
     if run_tmux("has-session", "-t", session_name, check=False).returncode != 0:
         raise ValueError("session not found")
-    if action not in {"up", "down", "page-up", "page-down"}:
-        if action != "live":
-            raise ValueError("invalid scroll action")
+    if action not in {"up", "down", "page-up", "page-down"} and action != "live":
+        raise ValueError("invalid scroll action")
     with scroll_lock(session_name):
         if action == "live":
             run_tmux("send-keys", "-X", "-t", session_name, "cancel", check=False)
@@ -611,7 +712,24 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return urllib.parse.urlparse(origin).netloc == host
 
+    def authorized_request(self):
+        login = self.headers.get("Tailscale-User-Login", "")
+        if login:
+            return bool(ALLOWED_TAILSCALE_LOGIN) and hmac.compare_digest(
+                login, ALLOWED_TAILSCALE_LOGIN
+            )
+        host = urllib.parse.urlparse(f"//{self.headers.get('Host', '')}").hostname
+        return host in {"127.0.0.1", "::1", "localhost"}
+
+    def reject_unauthorized_request(self):
+        if self.authorized_request():
+            return False
+        self.send_json({"error": "unauthorized Tailscale identity"}, 403)
+        return True
+
     def do_GET(self):
+        if self.reject_unauthorized_request():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path == "/api/sessions":
@@ -630,9 +748,7 @@ class Handler(BaseHTTPRequestHandler):
         if history_match:
             try:
                 query = urllib.parse.parse_qs(parsed.query)
-                line_limit = int(
-                    query.get("limit", [str(HISTORY_LINE_LIMIT)])[0]
-                )
+                line_limit = int(query.get("limit", [str(HISTORY_LINE_LIMIT)])[0])
                 self.send_json(
                     session_history(
                         urllib.parse.unquote(history_match.group(1)), line_limit
@@ -642,14 +758,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, 400)
             return
         if path == "/api/projects":
-            projects = [
-                {"value": ".", "label": "All projects"}
-            ] + [
+            projects = [{"value": ".", "label": "All projects"}] + [
                 {"value": item.name, "label": item.name}
-                for item in sorted(PROJECTS_PATH.iterdir(), key=lambda item: item.name.lower())
+                for item in sorted(
+                    PROJECTS_PATH.iterdir(), key=lambda item: item.name.lower()
+                )
                 if item.is_dir() and not item.name.startswith(".") and item.name != "\\"
             ]
             self.send_json({"projects": projects})
+            return
+        if path == "/api/config":
+            self.send_json({"enabled_kinds": sorted(ENABLED_KINDS)})
             return
         if path == "/health":
             self.send_json({"ok": True})
@@ -664,7 +783,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = target.read_bytes()
-        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        content_type = (
+            mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        )
         if content_type.startswith("text/") or content_type in {
             "application/javascript",
             "application/manifest+json",
@@ -674,6 +795,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.reject_unauthorized_request():
+            return
         if not self.valid_origin():
             self.send_json({"error": "invalid origin"}, 403)
             return
@@ -721,7 +844,7 @@ class Handler(BaseHTTPRequestHandler):
             length = min(int(self.headers.get("Content-Length", "0")), 4096)
             payload = json.loads(self.rfile.read(length))
             kind = str(payload.get("kind", ""))
-            if kind not in KINDS:
+            if kind not in ENABLED_KINDS:
                 raise ValueError("invalid session kind")
             mode = str(payload.get("mode", "new"))
             if mode not in {"new", "continue"}:
@@ -737,6 +860,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(exc)}, 400)
 
     def do_PATCH(self):
+        if self.reject_unauthorized_request():
+            return
         if not self.valid_origin():
             self.send_json({"error": "invalid origin"}, 403)
             return
@@ -759,6 +884,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(exc)}, 400)
 
     def do_DELETE(self):
+        if self.reject_unauthorized_request():
+            return
         if not self.valid_origin():
             self.send_json({"error": "invalid origin"}, 403)
             return
