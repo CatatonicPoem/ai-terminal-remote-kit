@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+session="${1:-}"
+
+if [[ ! "$session" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$ ]]; then
+    printf 'Invalid terminal session.\n'
+    sleep 3
+    exit 1
+fi
+
+if ! /usr/bin/tmux has-session -t "$session" 2>/dev/null; then
+    printf 'Session "%s" is no longer running. Return to the tabs and refresh.\n' "$session"
+    sleep 5
+    exit 1
+fi
+
+exec /usr/bin/tmux attach-session -t "$session"

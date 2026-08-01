@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#080b11">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AI Deck">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>AI Deck</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg:#080b11; --panel:#101722; --raised:#172131; --line:#263449;
+      --text:#f4f7fc; --muted:#91a0b5; --blue:#65a9ff; --green:#51e3a4;
+      --purple:#bf8cff; --amber:#ffbc64; --red:#ff7180;
+      --safe-top:env(safe-area-inset-top,0px);
+      --safe-right:env(safe-area-inset-right,0px);
+      --safe-bottom:env(safe-area-inset-bottom,0px);
+      --safe-left:env(safe-area-inset-left,0px);
+    }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; background:var(--bg); color:var(--text); font:15px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; overscroll-behavior:none; }
+    button,input,select { color:inherit; font:inherit; }
+    button { cursor:pointer; touch-action:manipulation; }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+    #app { height:100%; height:100dvh; display:grid; grid-template-rows:auto auto minmax(0,1fr); background:var(--bg); }
+
+    /* Mobile-first: two slim control rows, then terminal edge-to-edge. */
+    .topbar {
+      min-height:calc(44px + var(--safe-top)); padding:var(--safe-top) max(10px,var(--safe-right)) 0 max(10px,var(--safe-left));
+      display:flex; align-items:center; gap:9px; background:#0b0f17f2; border-bottom:1px solid #1d2735;
+    }
+    .brand { min-width:0; display:flex; align-items:center; gap:8px; }
+    .mark { width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:9px; background:linear-gradient(145deg,#18355d,#22213d); color:#91c5ff; font:800 13px/1 ui-monospace,monospace; box-shadow:inset 0 1px #ffffff1c; }
+    .brand strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; letter-spacing:.02em; }
+    .spacer { flex:1; }
+    .connection { min-width:44px; min-height:44px; display:flex; align-items:center; justify-content:center; gap:6px; padding:6px 9px; border:0; border-radius:11px; background:#121a26; color:var(--muted); font-size:11px; font-weight:700; }
+    .connection::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--green); box-shadow:0 0 8px #51e3a488; }
+    .connection.offline { color:#ffc0c7; }
+    .connection.offline::before { background:var(--red); box-shadow:0 0 8px #ff718088; }
+    .icon-button { width:44px; height:44px; flex:none; display:grid; place-items:center; border:0; border-radius:12px; background:transparent; color:var(--muted); font-size:21px; }
+    .icon-button:active { background:var(--raised); transform:scale(.94); }
+
+    .session-strip {
+      height:58px; min-width:0; display:flex; align-items:center; gap:7px; padding:7px max(8px,var(--safe-right)) 7px max(8px,var(--safe-left));
+      overflow-x:auto; scrollbar-width:none; scroll-snap-type:x proximity; background:#0b0f17f2; border-bottom:1px solid #202b3a;
+    }
+    .session-strip::-webkit-scrollbar { display:none; }
+    #tabs { display:flex; gap:7px; min-width:min-content; }
+    .tab {
+      --accent:var(--blue); appearance:none; height:44px; max-width:174px; min-width:112px; padding:0 12px;
+      display:flex; align-items:center; gap:8px; scroll-snap-align:center; border:1px solid #263247; border-radius:13px;
+      background:#111722; color:var(--muted); box-shadow:inset 0 1px #ffffff08;
+    }
+    .tab.active { border-color:var(--accent); background:#192334; color:var(--text); box-shadow:inset 0 -2px var(--accent),0 4px 16px #0005; }
+    .tab:active { transform:scale(.97); }
+    .orb { width:8px; height:8px; flex:none; border-radius:50%; background:var(--accent); box-shadow:0 0 7px var(--accent); }
+    .tab-copy { min-width:0; text-align:left; }
+    .tab-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:800; }
+    .tab-kind { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
+    .tab.active .tab-kind { color:#b4c0d1; }
+    .new-tab { width:44px; height:44px; flex:none; display:grid; place-items:center; border:1px dashed #40516c; border-radius:13px; background:#111722; color:var(--blue); font-size:25px; font-weight:300; }
+    .new-tab:active { transform:scale(.94); background:#182234; }
+
+    main { position:relative; min-height:0; overflow:hidden; background:#090b0f; }
+    .terminal { position:absolute; inset:0; width:100%; height:100%; border:0; display:none; background:#090b0f; }
+    .terminal.active { display:block; }
+    #empty { position:absolute; inset:0; display:grid; place-items:center; padding:22px 22px calc(22px + var(--safe-bottom)); background:radial-gradient(circle at 50% 18%,#183057 0,transparent 48%),#080b11; }
+    #empty[hidden] { display:none; }
+    .hero { width:min(420px,100%); text-align:center; }
+    .hero-mark { width:60px; height:60px; margin:0 auto 20px; display:grid; place-items:center; border:1px solid #395278; border-radius:19px; background:linear-gradient(145deg,#1d3c68,#221f3c); box-shadow:0 18px 60px #317dcc35,inset 0 1px #ffffff20; color:#a3d0ff; font:850 23px/1 ui-monospace,monospace; }
+    .hero h1 { margin:0; font-size:clamp(31px,10vw,48px); line-height:.98; letter-spacing:-.045em; }
+    .hero p { margin:13px auto 24px; color:var(--muted); font-size:15px; }
+    .hero button,.primary-button { min-height:52px; border:0; border-radius:15px; padding:0 21px; background:linear-gradient(135deg,#78b8ff,#71e8c3); color:#07121e; font-weight:900; box-shadow:0 12px 35px #4b9eff31; }
+
+    .fab {
+      position:absolute; z-index:6; right:max(12px,var(--safe-right)); bottom:max(12px,var(--safe-bottom));
+      width:52px; height:52px; display:none; place-items:center; border:1px solid #3b4c67; border-radius:17px;
+      background:#172233e8; color:#d8e7fb; box-shadow:0 10px 35px #000c,inset 0 1px #ffffff18; backdrop-filter:blur(14px); font-size:24px;
+    }
+    .fab.visible { display:grid; }
+    .fab:active { transform:scale(.94); }
+    .scroll-fab {
+      position:absolute; z-index:6; left:max(12px,var(--safe-left)); bottom:max(12px,var(--safe-bottom));
+      min-width:88px; height:52px; display:none; align-items:center; justify-content:center; gap:7px;
+      border:1px solid #3b4c67; border-radius:17px; padding:0 14px; background:#172233e8; color:#d8e7fb;
+      box-shadow:0 10px 35px #000c,inset 0 1px #ffffff18; backdrop-filter:blur(14px); font-weight:850;
+    }
+    .scroll-fab.visible { display:flex; }
+    .scroll-fab.active { color:#07121e; border-color:#73dccc; background:linear-gradient(135deg,#78b8ff,#71e8c3); }
+    .scroll-toggle.active { color:#07121e; background:linear-gradient(135deg,#78b8ff,#71e8c3); }
+    .scroll-layer { position:absolute; z-index:7; inset:0; display:none; min-height:0; grid-template-rows:auto minmax(0,1fr); overflow:hidden; background:#090d14; }
+    .scroll-layer.active { display:grid; }
+    .history-bar { min-height:58px; display:flex; align-items:center; gap:10px; padding:7px max(9px,var(--safe-right)) 7px max(12px,var(--safe-left)); border-bottom:1px solid #263449; background:#101722; }
+    .history-heading { min-width:0; flex:1; }
+    .history-heading strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+    .history-heading small { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:10px; }
+    .history-bar button { min-width:58px; min-height:44px; border:1px solid #30405a; border-radius:12px; padding:0 11px; background:#182335; color:#d7e6fa; font-size:12px; font-weight:850; }
+    .history-bar .live { border:0; color:#07121e; background:linear-gradient(135deg,#78b8ff,#71e8c3); }
+    .history-viewport { min-height:0; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; scrollbar-gutter:stable; background:#090b0f; }
+    .history-output { min-height:100%; margin:0; padding:18px max(14px,var(--safe-right)) calc(76px + var(--safe-bottom)) max(14px,var(--safe-left)); color:#d8e3f2; font:13px/1.38 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4; }
+    .history-output.loading { display:grid; place-items:center; color:var(--muted); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+
+    dialog { margin:auto; width:min(620px,calc(100% - 20px)); max-height:calc(100% - 20px); padding:0; overflow:hidden; border:1px solid #33445d; border-radius:24px; background:linear-gradient(155deg,#151e2c,#0c1119); color:var(--text); box-shadow:0 30px 100px #000e; }
+    dialog::backdrop { background:#03050ac2; backdrop-filter:blur(6px); }
+    .sheet { max-height:calc(100dvh - 20px); overflow:auto; overscroll-behavior:contain; padding:20px; }
+    .grabber { display:none; width:38px; height:4px; margin:0 auto 13px; border-radius:9px; background:#43516a; }
+    .sheet-head { display:flex; align-items:flex-start; gap:12px; margin-bottom:18px; }
+    .sheet-head h2 { margin:0; font-size:23px; letter-spacing:-.03em; }
+    .sheet-head p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+    .close { width:44px; height:44px; margin-left:auto; flex:none; border:1px solid var(--line); border-radius:13px; background:#111925; color:#b0bdd0; font-size:22px; }
+    .field { display:grid; gap:7px; margin-bottom:16px; }
+    .field label { color:var(--muted); font-size:11px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; }
+    select,input { width:100%; min-height:50px; border:1px solid var(--line); border-radius:14px; outline:0; background:#090f17; padding:0 14px; }
+    select:focus,input:focus { border-color:var(--blue); box-shadow:0 0 0 3px #65a9ff1c; }
+    .launch-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .launch {
+      --accent:var(--blue); position:relative; min-height:104px; overflow:hidden; border:1px solid #2a3850; border-radius:17px;
+      background:linear-gradient(145deg,#182333,#0e141e); padding:15px; color:var(--text); text-align:left;
+    }
+    .launch::after { content:""; position:absolute; width:90px; height:90px; right:-38px; top:-40px; border-radius:50%; background:var(--accent); filter:blur(28px); opacity:.17; }
+    .launch:active { transform:scale(.98); border-color:var(--accent); }
+    .platform { color:var(--accent); font-size:10px; font-weight:850; letter-spacing:.11em; text-transform:uppercase; }
+    .launch strong { display:block; margin:6px 0 2px; font-size:20px; }
+    .launch small { color:var(--muted); font-size:11px; }
+    .launch[data-kind$="claude"] { --accent:var(--purple); }
+    .launch[data-kind^="windows"] { --accent:var(--amber); }
+
+    .action-list { display:grid; gap:8px; }
+    .menu-action { min-height:54px; width:100%; display:flex; align-items:center; gap:13px; border:1px solid #27364a; border-radius:15px; background:#111925; padding:8px 13px; text-align:left; }
+    .menu-action:active { transform:scale(.985); background:#182335; }
+    .menu-icon { width:34px; height:34px; display:grid; place-items:center; flex:none; border-radius:10px; background:#1c293b; color:#9cc8ff; font-size:18px; }
+    .menu-copy strong { display:block; font-size:14px; }
+    .menu-copy small { display:block; margin-top:2px; color:var(--muted); font-size:11px; }
+    .menu-action.danger .menu-icon,.menu-action.danger strong { color:var(--red); }
+    .form-actions { display:flex; gap:9px; margin-top:15px; }
+    .button { min-height:49px; flex:1; border:1px solid var(--line); border-radius:14px; background:#111925; color:var(--text); font-weight:800; }
+    .button.primary { border-color:#579bea; background:#4b8fdc; color:white; }
+    #toast { position:fixed; z-index:30; left:50%; bottom:calc(max(14px,var(--safe-bottom)) + 62px); transform:translate(-50%,18px); max-width:calc(100% - 24px); padding:11px 15px; border:1px solid #34475f; border-radius:12px; background:#152032f5; box-shadow:0 15px 40px #000b; opacity:0; pointer-events:none; transition:.2s; text-align:center; font-size:13px; font-weight:700; }
+    #toast.show { opacity:1; transform:translate(-50%,0); }
+
+    @media (max-width:600px) {
+      dialog { width:100%; max-height:92dvh; margin:auto 0 0; border-radius:24px 24px 0 0; border-width:1px 0 0; }
+      .sheet { max-height:92dvh; padding:11px max(16px,var(--safe-right)) calc(16px + var(--safe-bottom)) max(16px,var(--safe-left)); }
+      .grabber { display:block; }
+      .sheet-head { margin-bottom:14px; }
+      .launch-grid { grid-template-columns:1fr 1fr; gap:8px; }
+      .launch { min-height:99px; padding:13px; }
+      .launch small { display:none; }
+    }
+    @media (max-width:360px) {
+      .brand strong { max-width:92px; }
+      .connection span { display:none; }
+      .connection { width:44px; height:44px; justify-content:center; padding:0; }
+      .launch strong { font-size:18px; }
+    }
+    @media (orientation:landscape) and (max-height:520px) {
+      #app { grid-template-rows:auto minmax(0,1fr); }
+      .topbar { position:absolute; z-index:8; top:var(--safe-top); left:var(--safe-left); padding:5px; min-height:0; border:0; border-radius:0 0 13px 0; background:#0b1019d9; backdrop-filter:blur(12px); }
+      .brand,.connection { display:none; }
+      .topbar .icon-button { width:44px; height:44px; }
+      .session-strip { grid-row:1; height:54px; padding-top:5px; padding-left:calc(var(--safe-left) + 141px); }
+      .tab,.new-tab { height:44px; }
+      main { grid-row:2; }
+      .sheet { padding-top:10px; }
+      .launch-grid { grid-template-columns:repeat(4,1fr); }
+      .launch { min-height:84px; }
+      .launch small { display:none; }
+    }
+    @media (min-width:900px) {
+      .topbar { padding-left:16px; padding-right:16px; }
+      .session-strip { padding-left:16px; padding-right:16px; }
+      .tab { min-width:140px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><div class="mark">&gt;_</div><strong>AI Deck</strong></div>
+      <div class="spacer"></div>
+      <button class="connection" id="connection" type="button" aria-label="Refresh connection"><span id="connectionText">Connecting</span></button>
+      <button class="icon-button" id="attachPhoto" type="button" aria-label="Attach photo" title="Attach photo">📎</button>
+      <button class="icon-button scroll-toggle" id="scrollToggle" type="button" aria-label="Scroll terminal history" title="Scroll history">↕</button>
+      <button class="icon-button" id="refreshAll" type="button" aria-label="Reconnect terminal" title="Reconnect">↻</button>
+    </header>
+    <nav class="session-strip" id="sessionStrip" aria-label="Live AI sessions">
+      <div id="tabs"></div>
+      <button class="new-tab" id="newTab" type="button" aria-label="New AI session">+</button>
+    </nav>
+    <main id="stage">
+      <div id="empty">
+        <div class="hero">
+          <div class="hero-mark">&gt;_</div>
+          <h1>Your agents.<br>In your pocket.</h1>
+          <p>Launch Codex or Claude anywhere. Sessions stay alive when you leave.</p>
+          <button id="heroLaunch" type="button">Launch your first agent</button>
+        </div>
+      </div>
+      <button class="scroll-fab" id="scrollFab" type="button" aria-label="Scroll terminal history">↕ <span>History</span></button>
+      <button class="fab" id="sessionMenu" type="button" aria-label="Session actions">•••</button>
+      <input id="photoInput" type="file" accept="image/*" hidden>
+      <div class="scroll-layer" id="scrollLayer" aria-hidden="true">
+        <div class="history-bar">
+          <div class="history-heading"><strong id="historyTitle">Terminal history</strong><small id="historyMeta">Read-only snapshot</small></div>
+          <button id="historyRefresh" type="button">Refresh</button>
+          <button class="live" id="scrollLive" type="button">Live</button>
+        </div>
+        <div class="history-viewport" id="historyViewport"><pre class="history-output" id="historyOutput"></pre></div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="launcher">
+    <div class="sheet">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div><h2>New agent</h2><p>Choose where and what to run.</p></div><button class="close" data-close="launcher" aria-label="Close">×</button></div>
+      <div class="field"><label for="project">Working project</label><select id="project"><option value=".">All projects</option></select></div>
+      <div class="launch-grid">
+        <button class="launch" data-kind="wsl-codex"><span class="platform">WSL · Linux</span><strong>Codex</strong><small>Native Linux CLI</small></button>
+        <button class="launch" data-kind="wsl-claude"><span class="platform">WSL · Linux</span><strong>Claude</strong><small>Native Linux CLI</small></button>
+        <button class="launch" data-kind="windows-codex"><span class="platform">Windows</span><strong>Codex</strong><small>PowerShell CLI</small></button>
+        <button class="launch" data-kind="windows-claude"><span class="platform">Windows</span><strong>Claude</strong><small>PowerShell CLI</small></button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="actionsDialog">
+    <div class="sheet">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div><h2 id="actionTitle">Session</h2><p id="actionSubtitle">Manage this running agent.</p></div><button class="close" data-close="actionsDialog" aria-label="Close">×</button></div>
+      <div class="action-list">
+        <button class="menu-action" id="actionAttach"><span class="menu-icon">📎</span><span class="menu-copy"><strong>Attach photo</strong><small>Photos, screenshots, camera, or image files</small></span></button>
+        <button class="menu-action" id="actionReconnect"><span class="menu-icon">↻</span><span class="menu-copy"><strong>Reconnect terminal</strong><small>Reload the view without stopping the agent</small></span></button>
+        <button class="menu-action" id="actionNew"><span class="menu-icon">＋</span><span class="menu-copy"><strong>New agent</strong><small>Start another Codex or Claude session</small></span></button>
+        <button class="menu-action" id="duplicate"><span class="menu-icon">⧉</span><span class="menu-copy"><strong>Clone session</strong><small>Same agent, platform, and project</small></span></button>
+        <button class="menu-action" id="rename"><span class="menu-icon">✎</span><span class="menu-copy"><strong>Rename</strong><small>Make it easy to spot in the switcher</small></span></button>
+        <button class="menu-action danger" id="end"><span class="menu-icon">×</span><span class="menu-copy"><strong>End session</strong><small>Stop this running agent permanently</small></span></button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="renameDialog">
+    <form class="sheet" id="renameForm">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div><h2>Rename session</h2><p>Choose a short, recognizable name.</p></div><button class="close" data-close="renameDialog" type="button" aria-label="Close">×</button></div>
+      <div class="field"><label for="sessionName">Session name</label><input id="sessionName" maxlength="48" autocomplete="off" spellcheck="false" placeholder="feature-launch"></div>
+      <div class="form-actions"><button class="button" data-close="renameDialog" type="button">Cancel</button><button class="button primary" type="submit">Save</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const $ = selector => document.querySelector(selector);
+    const tabs = $("#tabs"), strip = $("#sessionStrip"), stage = $("#stage"), empty = $("#empty");
+    const launcher = $("#launcher"), actionsDialog = $("#actionsDialog"), renameDialog = $("#renameDialog"), project = $("#project");
+    const frames = new Map();
+    let selected = localStorage.getItem("selectedSession") || "";
+    let known = [], toastTimer, historyOpen = false, historyRequest = 0;
+
+    const kindInfo = {
+      "wsl-codex": { label:"WSL Codex", accent:"#65a9ff" },
+      "wsl-claude": { label:"WSL Claude", accent:"#bf8cff" },
+      "windows-codex": { label:"Win Codex", accent:"#55d5f4" },
+      "windows-claude": { label:"Win Claude", accent:"#ffbc64" }
+    };
+
+    function terminalUrl(name) {
+      const direct = location.protocol === "http:" && (location.port === "7690" || ["localhost","127.0.0.1"].includes(location.hostname));
+      const base = direct ? `http://${location.hostname}:7681/terminal/` : "/terminal/";
+      return `${base}?arg=${encodeURIComponent(name)}`;
+    }
+    function toast(message) {
+      clearTimeout(toastTimer); $("#toast").textContent = message; $("#toast").classList.add("show");
+      toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 2300);
+    }
+    function setConnection(ok) {
+      $("#connection").classList.toggle("offline", !ok);
+      $("#connectionText").textContent = ok ? `${known.length} live` : "Offline";
+    }
+    function scrollActiveTab() {
+      requestAnimationFrame(() => document.querySelector(".tab.active")?.scrollIntoView({behavior:"smooth",block:"nearest",inline:"center"}));
+    }
+    function select(name, shouldScroll = true) {
+      selected = name; localStorage.setItem("selectedSession", name);
+      document.querySelectorAll(".tab").forEach(el => el.classList.toggle("active", el.dataset.name === name));
+      document.querySelectorAll(".terminal").forEach(el => el.classList.toggle("active", el.dataset.name === name));
+      if (name && !frames.has(name)) {
+        const frame = document.createElement("iframe");
+        frame.className = "terminal active"; frame.dataset.name = name; frame.src = terminalUrl(name);
+        frame.allow = "clipboard-read; clipboard-write"; stage.prepend(frame); frames.set(name, frame);
+      }
+      empty.hidden = Boolean(name);
+      $("#sessionMenu").classList.toggle("visible", Boolean(name));
+      $("#scrollFab").classList.toggle("visible", Boolean(name));
+      if (shouldScroll) scrollActiveTab();
+    }
+    function render(items) {
+      known = items;
+      const names = new Set(items.map(item => item.name));
+      for (const [name, frame] of frames) if (!names.has(name)) { frame.remove(); frames.delete(name); }
+      if (!names.has(selected)) selected = items[0]?.name || "";
+      tabs.replaceChildren(...items.map(item => {
+        const info = kindInfo[item.kind] || {label:item.process || "Agent",accent:"#51e3a4"};
+        const button = document.createElement("button");
+        button.type = "button"; button.className = "tab"; button.dataset.name = item.name; button.style.setProperty("--accent",info.accent);
+        button.innerHTML = '<span class="orb"></span><span class="tab-copy"><span class="tab-name"></span><span class="tab-kind"></span></span>';
+        button.querySelector(".tab-name").textContent = item.name;
+        button.querySelector(".tab-kind").textContent = info.label;
+        button.title = `${info.label} · ${item.project === "." ? "All projects" : item.project}`;
+        button.addEventListener("click", () => {
+          if (historyOpen) closeHistory();
+          select(item.name);
+        });
+        return button;
+      }));
+      select(selected, false); setConnection(true);
+    }
+    async function api(path, options) {
+      const response = await fetch(path, options), payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Request failed");
+      return payload;
+    }
+    async function refresh() {
+      try { render((await api("/api/sessions")).sessions || []); }
+      catch { setConnection(false); }
+    }
+    async function loadProjects() {
+      try {
+        const payload = await api("/api/projects");
+        project.replaceChildren(...payload.projects.map(item => new Option(item.label,item.value)));
+        project.value = localStorage.getItem("lastProject") || ".";
+        if (!project.value) project.value = ".";
+      } catch {}
+    }
+    function openLauncher() { loadProjects(); launcher.showModal(); }
+    async function create(kind, chosenProject = project.value) {
+      try {
+        launcher.close(); toast("Starting agent…");
+        const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject})});
+        localStorage.setItem("lastProject",chosenProject); selected = payload.name; await refresh(); scrollActiveTab(); toast(`${payload.name} is live`);
+      } catch (error) { toast(error.message); }
+    }
+    function activeSession() { return known.find(item => item.name === selected); }
+    function setHistoryChrome(enabled) {
+      historyOpen = enabled;
+      $("#scrollLayer").classList.toggle("active",enabled);
+      $("#scrollLayer").setAttribute("aria-hidden",String(!enabled));
+      $("#scrollToggle").classList.toggle("active",enabled);
+      $("#scrollFab").classList.toggle("active",enabled);
+      $("#scrollFab span").textContent = enabled ? "Live" : "History";
+    }
+    function closeHistory() {
+      historyRequest += 1;
+      setHistoryChrome(false);
+    }
+    async function loadHistory(startAtBottom) {
+      const session = selected;
+      if (!session) return;
+      const request = ++historyRequest;
+      const viewport = $("#historyViewport"), output = $("#historyOutput");
+      const previousBottomDistance = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      output.classList.add("loading");
+      output.textContent = startAtBottom ? "Loading terminal history…" : "Refreshing…";
+      $("#historyTitle").textContent = session;
+      $("#historyMeta").textContent = "Read-only snapshot · live session stays untouched";
+      try {
+        const payload = await api(`/api/sessions/${encodeURIComponent(session)}/history?limit=50000`);
+        if (request !== historyRequest || !historyOpen || session !== selected) return;
+        output.classList.remove("loading");
+        output.textContent = payload.text || "No terminal output has been retained yet.";
+        const captured = Math.min(payload.history_size, payload.line_limit);
+        $("#historyMeta").textContent = `${captured.toLocaleString()} history lines${payload.truncated ? ` · newest ${payload.line_limit.toLocaleString()} shown` : ""} · snapshot`;
+        requestAnimationFrame(() => {
+          if (request !== historyRequest || !historyOpen) return;
+          viewport.scrollTop = startAtBottom
+            ? viewport.scrollHeight
+            : Math.max(0,viewport.scrollHeight - viewport.clientHeight - previousBottomDistance);
+        });
+      } catch (error) {
+        if (request !== historyRequest || !historyOpen) return;
+        output.classList.remove("loading");
+        output.textContent = `Could not load history.\n\n${error.message}`;
+        $("#historyMeta").textContent = "Snapshot unavailable";
+      }
+    }
+    function openHistory() {
+      if (!selected) return toast("Open an agent first");
+      setHistoryChrome(true);
+      loadHistory(true);
+      toast("Pull down for older output · swipe up for newer");
+    }
+    function toggleHistory() {
+      if (historyOpen) closeHistory();
+      else openHistory();
+    }
+    function choosePhoto() {
+      if (!activeSession()) return toast("Open an agent first");
+      $("#photoInput").value = "";
+      $("#photoInput").click();
+    }
+    async function normalizeImage(file) {
+      const passthrough = ["image/jpeg","image/png","image/webp","image/gif"].includes(file.type) && file.size <= 12 * 1024 * 1024;
+      if (passthrough) return file;
+      const url = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        const scale = Math.min(1, 2500 / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", .9));
+        if (!blob) throw new Error("Could not prepare that image");
+        const stem = file.name.replace(/\.[^.]+$/, "") || "photo";
+        return new File([blob], `${stem}.jpg`, {type:"image/jpeg"});
+      } finally { URL.revokeObjectURL(url); }
+    }
+    async function attachImage(file) {
+      const item = activeSession();
+      if (!item) return toast("Open an agent first");
+      try {
+        toast("Preparing image…");
+        const prepared = await normalizeImage(file);
+        const query = new URLSearchParams({session:item.name,filename:prepared.name});
+        const response = await fetch(`/api/uploads?${query}`, {
+          method:"POST",
+          headers:{"Content-Type":prepared.type || "image/jpeg"},
+          body:prepared
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Upload failed");
+        toast("Image inserted — finish the prompt");
+      } catch (error) { toast(error.message); }
+    }
+    function reconnect() {
+      const frame = frames.get(selected);
+      if (frame) { frame.src = terminalUrl(selected) + `&reconnect=${Date.now()}`; toast("Terminal reconnected"); }
+      refresh();
+    }
+
+    $("#newTab").addEventListener("click",openLauncher);
+    $("#heroLaunch").addEventListener("click",openLauncher);
+    $("#connection").addEventListener("click",refresh);
+    $("#attachPhoto").addEventListener("click",choosePhoto);
+    $("#scrollToggle").addEventListener("click",toggleHistory);
+    $("#scrollFab").addEventListener("click",toggleHistory);
+    $("#photoInput").addEventListener("change",event => {
+      const file = event.target.files?.[0];
+      if (file) attachImage(file);
+    });
+    $("#refreshAll").addEventListener("click",reconnect);
+    $("#historyRefresh").addEventListener("click",() => loadHistory(false));
+    $("#scrollLive").addEventListener("click",closeHistory);
+    $("#sessionMenu").addEventListener("click",() => {
+      const item = activeSession();
+      $("#actionTitle").textContent = item?.name || "Session";
+      $("#actionSubtitle").textContent = item ? `${kindInfo[item.kind]?.label || "Agent"} · ${item.project === "." ? "All projects" : item.project}` : "Manage this agent";
+      actionsDialog.showModal();
+    });
+    document.querySelectorAll(".launch").forEach(button => button.addEventListener("click",() => create(button.dataset.kind)));
+    document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click",() => $(`#${button.dataset.close}`).close()));
+    [launcher,actionsDialog,renameDialog].forEach(dialog => dialog.addEventListener("click",event => { if (event.target === dialog) dialog.close(); }));
+    $("#actionReconnect").addEventListener("click",() => { actionsDialog.close(); reconnect(); });
+    $("#actionAttach").addEventListener("click",() => { actionsDialog.close(); choosePhoto(); });
+    $("#actionNew").addEventListener("click",() => { actionsDialog.close(); openLauncher(); });
+    $("#duplicate").addEventListener("click",() => {
+      const item = activeSession(); actionsDialog.close(); if (item?.kind) create(item.kind,item.project || ".");
+    });
+    $("#rename").addEventListener("click",() => {
+      actionsDialog.close(); $("#sessionName").value = selected; renameDialog.showModal(); setTimeout(() => $("#sessionName").select(),100);
+    });
+    $("#renameForm").addEventListener("submit",async event => {
+      event.preventDefault(); const old = selected, name = $("#sessionName").value.trim();
+      try {
+        const payload = await api(`/api/sessions/${encodeURIComponent(old)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});
+        selected = payload.name; renameDialog.close(); await refresh(); toast(`Renamed to ${payload.name}`);
+      } catch (error) { toast(error.message); }
+    });
+    $("#end").addEventListener("click",async () => {
+      actionsDialog.close();
+      if (!selected || !confirm(`End “${selected}” and stop its running agent?`)) return;
+      try { const old = selected; await api(`/api/sessions/${encodeURIComponent(old)}`,{method:"DELETE"}); selected = ""; await refresh(); toast(`${old} ended`); }
+      catch (error) { toast(error.message); }
+    });
+    setInterval(refresh,4000);
+    window.addEventListener("online",refresh);
+    document.addEventListener("visibilitychange",() => { if (!document.hidden) refresh(); });
+    document.addEventListener("paste",event => {
+      const file = [...(event.clipboardData?.files || [])].find(item => item.type.startsWith("image/"));
+      if (file) { event.preventDefault(); attachImage(file); }
+    });
+    document.addEventListener("dragover",event => {
+      if ([...(event.dataTransfer?.items || [])].some(item => item.type.startsWith("image/"))) event.preventDefault();
+    });
+    document.addEventListener("drop",event => {
+      const file = [...(event.dataTransfer?.files || [])].find(item => item.type.startsWith("image/"));
+      if (file) { event.preventDefault(); attachImage(file); }
+    });
+    refresh(); loadProjects();
+  </script>
+</body>
+</html>
