@@ -123,6 +123,22 @@ Open the HTTPS URL shown by `tailscale serve status` from a signed-in phone or
 iPad in the same tailnet. Use Tailscale access controls to restrict which
 identities or devices can reach the laptop.
 
+## Install on a phone or tablet
+
+AI Deck installs directly from its private HTTPS page; no app store package or
+developer account is required.
+
+- On iPhone or iPad, open AI Deck in Safari, tap **Share**, choose **Add to Home
+  Screen**, enable **Open as Web App**, and tap **Add**.
+- On Android, open AI Deck in Chrome and choose **Install app** from the browser
+  menu. AI Deck also shows an install action when Chrome makes its native prompt
+  available.
+
+The installed app still requires Tailscale and the host laptop. It deliberately
+does not cache terminal output, project names, session data, or an offline copy
+of the dashboard. If the phone suspends the app, tmux keeps the agent alive on
+the host and ttyd reconnects the terminal view when the app returns.
+
 ## Checks
 
 ```bash

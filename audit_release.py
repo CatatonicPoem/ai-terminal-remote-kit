@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-SKIP_DIRS = {".git", "dist", "__pycache__"}
+SKIP_DIRS = {".git", ".ruff_cache", "dist", "__pycache__"}
 FORBIDDEN_NAMES = {
     "known_hosts",
     "login data",
@@ -26,6 +26,12 @@ FORBIDDEN_SUFFIXES = {
     ".pfx",
     ".png",
     ".pyc",
+}
+ALLOWED_BINARY_PATHS = {
+    Path("web/apple-touch-icon.png"),
+    Path("web/icon-192.png"),
+    Path("web/icon-512.png"),
+    Path("web/icon-maskable-512.png"),
 }
 TEXT_PATTERNS = {
     "private key": re.compile(r"BEGIN [A-Z ]*PRIVATE KEY"),
@@ -47,10 +53,10 @@ TEXT_PATTERNS = {
 }
 
 
-def main() -> int:
+def release_problems(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
-    for path in sorted(ROOT.rglob("*")):
-        relative = path.relative_to(ROOT)
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
         if any(part in SKIP_DIRS for part in relative.parts) or not path.is_file():
             continue
         # This script necessarily contains the signatures it searches for.
@@ -66,9 +72,14 @@ def main() -> int:
             lower_name in FORBIDDEN_NAMES
             or lower_name.startswith("id_")
             or "ed25519" in lower_name
-            or path.suffix.lower() in FORBIDDEN_SUFFIXES
+            or (
+                path.suffix.lower() in FORBIDDEN_SUFFIXES
+                and relative not in ALLOWED_BINARY_PATHS
+            )
         ):
             problems.append(f"forbidden artifact: {relative}")
+            continue
+        if relative in ALLOWED_BINARY_PATHS:
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -79,6 +90,11 @@ def main() -> int:
             for match in pattern.finditer(text):
                 line = text.count("\n", 0, match.start()) + 1
                 problems.append(f"{label}: {relative}:{line}")
+    return problems
+
+
+def main() -> int:
+    problems = release_problems()
 
     if problems:
         print("Release audit FAILED:", file=sys.stderr)
