@@ -10,13 +10,12 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT))
 
-import dashboard
 import audit_release
+import dashboard
 
 
 def png_dimensions(path: Path) -> tuple[int, int]:

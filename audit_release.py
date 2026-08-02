@@ -7,7 +7,6 @@ import re
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent
 SKIP_DIRS = {".git", ".ruff_cache", "dist", "__pycache__"}
 FORBIDDEN_NAMES = {
