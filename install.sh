@@ -321,7 +321,7 @@ Group=$service_group
 WorkingDirectory="$AI_TERMINAL_PROJECTS"
 Environment=HOME="$HOME"
 Environment=AI_TERMINAL_TMUX_BIN="$tmux_bin"
-ExecStart="$ttyd_bin" --interface 127.0.0.1 --port 7681 --writable --check-origin --url-arg --base-path /terminal --ping-interval 10 --client-option fontSize=14 --client-option titleFixed=AI-Terminal --client-option disableLeaveAlert=true /usr/local/bin/ai-terminal-attach
+ExecStart="$ttyd_bin" --interface 127.0.0.1 --port 7681 --writable --check-origin --url-arg --base-path /terminal --ping-interval 10 --client-option fontSize=14 --client-option customGlyphs=false --client-option titleFixed=AI-Terminal --client-option disableLeaveAlert=true /usr/local/bin/ai-terminal-attach
 Restart=on-failure
 RestartSec=2
 
