@@ -21,6 +21,11 @@ Features include:
 - image upload from Photos, Camera, clipboard, or drag-and-drop
 - installable mobile PWA
 
+Optional integrations:
+
+- [Warp companion](integrations/warp/README.md) — enter a persistent terminal
+  that remains attached in Warp while also appearing in AI Deck
+
 ## Quick start for friends
 
 You need a Mac or a Windows laptop with WSL, plus your own Tailscale and Codex

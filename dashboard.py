@@ -26,6 +26,7 @@ SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")
 CONVERSATION_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+WARP_FOCUS_URL_RE = re.compile(r"^warp://session/[a-fA-F0-9]{32}$")
 TMUX_BIN = os.environ.get("AI_TERMINAL_TMUX_BIN", "/usr/bin/tmux")
 TMUX_FIELD_SEPARATOR = "__AI_TERMINAL_FIELD_7E3C9D__"
 ALLOWED_TAILSCALE_LOGIN = os.environ.get("AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN", "")
@@ -177,6 +178,10 @@ def run_tmux(*args, check=True):
     )
 
 
+def valid_focus_url(value):
+    return value if WARP_FOCUS_URL_RE.fullmatch(value) else ""
+
+
 def scroll_lock(session_name):
     with SCROLL_LOCKS_GUARD:
         return SCROLL_LOCKS.setdefault(session_name, threading.Lock())
@@ -265,7 +270,12 @@ def sessions():
         "-F",
         f"#{{session_name}}{TMUX_FIELD_SEPARATOR}#{{session_windows}}"
         f"{TMUX_FIELD_SEPARATOR}#{{session_attached}}"
-        f"{TMUX_FIELD_SEPARATOR}#{{session_activity}}",
+        f"{TMUX_FIELD_SEPARATOR}#{{session_activity}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{@ai_kind}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{@ai_project}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{@ai_display_name}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{@ai_source}}"
+        f"{TMUX_FIELD_SEPARATOR}#{{@ai_focus_url}}",
         check=False,
     )
     if session_rows.returncode != 0:
@@ -300,9 +310,19 @@ def sessions():
     result = []
     for line in session_rows.stdout.splitlines():
         parts = line.split(TMUX_FIELD_SEPARATOR)
-        if len(parts) != 4:
+        if len(parts) != 9:
             continue
-        name, windows, attached, activity = parts
+        (
+            name,
+            windows,
+            attached,
+            activity,
+            kind_option,
+            project_option,
+            display_name_option,
+            source_option,
+            focus_url_option,
+        ) = parts
         pane = active.get(name, {})
         process = pane.get("process", "shell")
         kind = ""
@@ -324,13 +344,10 @@ def sessions():
         elif name.startswith("macos-claude"):
             process = "macOS · Claude"
             kind = "macos-claude"
-        kind_option = run_tmux(
-            "show-option", "-qv", "-t", name, "@ai_kind", check=False
-        ).stdout.strip()
-        project_option = run_tmux(
-            "show-option", "-qv", "-t", name, "@ai_project", check=False
-        ).stdout.strip()
         kind = kind_option or kind
+        display_name = display_name_option or name
+        source = source_option or ("ai-deck" if kind else "external")
+        focus_url = valid_focus_url(focus_url_option)
         process = {
             "wsl-codex": "WSL · Codex",
             "wsl-claude": "WSL · Claude",
@@ -338,6 +355,7 @@ def sessions():
             "windows-claude": "Windows · Claude",
             "macos-codex": "macOS · Codex",
             "macos-claude": "macOS · Claude",
+            "warp": f"Warp · {display_name}",
         }.get(kind, process)
         project = project_option
         if not project:
@@ -360,6 +378,9 @@ def sessions():
                 "dead": pane.get("dead", False),
                 "kind": kind,
                 "project": project,
+                "display_name": display_name,
+                "source": source,
+                "focus_url": focus_url,
                 "copy_mode": pane.get("copy_mode", False),
                 "scroll_position": pane.get("scroll_position", 0),
             }
@@ -879,6 +900,7 @@ class Handler(BaseHTTPRequestHandler):
             if run_tmux("has-session", "-t", new_name, check=False).returncode == 0:
                 raise ValueError("That name already exists")
             run_tmux("rename-session", "-t", old_name, new_name)
+            run_tmux("set-option", "-t", new_name, "@ai_display_name", new_name)
             self.send_json({"name": new_name})
         except (ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
             self.send_json({"error": str(exc)}, 400)

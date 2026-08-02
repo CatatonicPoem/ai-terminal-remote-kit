@@ -24,7 +24,20 @@ class DashboardTests(unittest.TestCase):
         ) -> subprocess.CompletedProcess:
             if args[0] == "list-sessions":
                 return self.completed(
-                    separator.join(("macos-codex", "1", "0", "123")) + "\n"
+                    separator.join(
+                        (
+                            "macos-codex",
+                            "1",
+                            "0",
+                            "123",
+                            "macos-codex",
+                            "demo",
+                            "macos-codex",
+                            "ai-deck",
+                            "",
+                        )
+                    )
+                    + "\n"
                 )
             if args[0] == "list-panes":
                 return self.completed(
@@ -42,10 +55,6 @@ class DashboardTests(unittest.TestCase):
                     )
                     + "\n"
                 )
-            if args[0] == "show-option" and args[-1] == "@ai_kind":
-                return self.completed("macos-codex\n")
-            if args[0] == "show-option" and args[-1] == "@ai_project":
-                return self.completed("demo\n")
             raise AssertionError(args)
 
         with patch.object(dashboard, "run_tmux", side_effect=fake_run_tmux):
@@ -62,6 +71,9 @@ class DashboardTests(unittest.TestCase):
                         "dead": False,
                         "kind": "macos-codex",
                         "project": "demo",
+                        "display_name": "macos-codex",
+                        "source": "ai-deck",
+                        "focus_url": "",
                         "copy_mode": False,
                         "scroll_position": 0,
                     }
@@ -73,6 +85,61 @@ class DashboardTests(unittest.TestCase):
             dashboard.session_command("macos-codex", "."),
             ("/bin/zsh", "-lc", "codex --no-alt-screen; exec /bin/zsh -l"),
         )
+
+    def test_sessions_exposes_valid_warp_companion_metadata(self) -> None:
+        separator = dashboard.TMUX_FIELD_SEPARATOR
+        focus_url = "warp://session/0123456789abcdef0123456789abcdef"
+
+        def fake_run_tmux(
+            *args: str, check: bool = True
+        ) -> subprocess.CompletedProcess:
+            if args[0] == "list-sessions":
+                return self.completed(
+                    separator.join(
+                        (
+                            "warp-0123456789ab",
+                            "1",
+                            "1",
+                            "456",
+                            "warp",
+                            "ARG",
+                            "ARG",
+                            "warp",
+                            focus_url,
+                        )
+                    )
+                    + "\n"
+                )
+            if args[0] == "list-panes":
+                return self.completed(
+                    separator.join(
+                        (
+                            "warp-0123456789ab",
+                            "ARG",
+                            "1",
+                            "zsh",
+                            "0",
+                            "/Users/example/projects/ARG",
+                            "0",
+                            "0",
+                        )
+                    )
+                    + "\n"
+                )
+            raise AssertionError(args)
+
+        with patch.object(dashboard, "run_tmux", side_effect=fake_run_tmux):
+            session = dashboard.sessions()[0]
+
+        self.assertEqual(session["kind"], "warp")
+        self.assertEqual(session["process"], "Warp · ARG")
+        self.assertEqual(session["display_name"], "ARG")
+        self.assertEqual(session["source"], "warp")
+        self.assertEqual(session["focus_url"], focus_url)
+
+    def test_sessions_drops_untrusted_focus_url(self) -> None:
+        self.assertEqual(dashboard.valid_focus_url("https://attacker.invalid"), "")
+        self.assertEqual(dashboard.valid_focus_url("javascript:alert(1)"), "")
         self.assertEqual(
             dashboard.session_command("macos-claude", "."),
             (

@@ -256,6 +256,7 @@
       <div class="action-list">
         <button class="menu-action" id="actionAttach"><span class="menu-icon">📎</span><span class="menu-copy"><strong>Attach photo</strong><small>Photos, screenshots, camera, or image files</small></span></button>
         <button class="menu-action" id="actionReconnect"><span class="menu-icon">↻</span><span class="menu-copy"><strong>Reconnect terminal</strong><small>Reload the view without stopping the agent</small></span></button>
+        <button class="menu-action" id="actionFocus" hidden><span class="menu-icon">↗</span><span class="menu-copy"><strong>Open in Warp</strong><small>Focus the original Warp terminal</small></span></button>
         <button class="menu-action" id="actionNew"><span class="menu-icon">＋</span><span class="menu-copy"><strong>New agent</strong><small>Start another Codex or Claude session</small></span></button>
         <button class="menu-action" id="duplicate"><span class="menu-icon">⧉</span><span class="menu-copy"><strong>Clone session</strong><small>Same agent, platform, and project</small></span></button>
         <button class="menu-action" id="rename"><span class="menu-icon">✎</span><span class="menu-copy"><strong>Rename</strong><small>Make it easy to spot in the switcher</small></span></button>
@@ -289,11 +290,12 @@
       "wsl-codex": { label:"WSL Codex", accent:"#65a9ff" },
       "wsl-claude": { label:"WSL Claude", accent:"#bf8cff" },
       "windows-codex": { label:"Win Codex", accent:"#55d5f4" },
-      "windows-claude": { label:"Win Claude", accent:"#ffbc64" }
+      "windows-claude": { label:"Win Claude", accent:"#ffbc64" },
+      "warp": { label:"Warp", accent:"#51e3a4" }
     };
 
     function terminalUrl(name) {
-      const direct = location.protocol === "http:" && (location.port === "7690" || ["localhost","127.0.0.1"].includes(location.hostname));
+      const direct = location.protocol === "http:" && ["localhost","127.0.0.1"].includes(location.hostname);
       const base = direct ? `http://${location.hostname}:7681/terminal/` : "/terminal/";
       return `${base}?arg=${encodeURIComponent(name)}`;
     }
@@ -332,7 +334,7 @@
         const button = document.createElement("button");
         button.type = "button"; button.className = "tab"; button.dataset.name = item.name; button.style.setProperty("--accent",info.accent);
         button.innerHTML = '<span class="orb"></span><span class="tab-copy"><span class="tab-name"></span><span class="tab-kind"></span></span>';
-        button.querySelector(".tab-name").textContent = item.name;
+        button.querySelector(".tab-name").textContent = item.display_name || item.name;
         button.querySelector(".tab-kind").textContent = info.label;
         button.title = `${info.label} · ${item.project === "." ? "All projects" : item.project}`;
         button.addEventListener("click", () => {
@@ -548,21 +550,28 @@
     document.querySelectorAll("[data-launch-mode]").forEach(button => button.addEventListener("click",() => setLaunchMode(button.dataset.launchMode)));
     $("#sessionMenu").addEventListener("click",() => {
       const item = activeSession();
-      $("#actionTitle").textContent = item?.name || "Session";
+      $("#actionTitle").textContent = item?.display_name || item?.name || "Session";
       $("#actionSubtitle").textContent = item ? `${kindInfo[item.kind]?.label || "Agent"} · ${item.project === "." ? "All projects" : item.project}` : "Manage this agent";
+      $("#actionFocus").hidden = !item?.focus_url;
+      $("#duplicate").hidden = item?.source !== "ai-deck";
       actionsDialog.showModal();
     });
     document.querySelectorAll(".launch").forEach(button => button.addEventListener("click",() => create(button.dataset.kind)));
     document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click",() => $(`#${button.dataset.close}`).close()));
     [launcher,actionsDialog,renameDialog].forEach(dialog => dialog.addEventListener("click",event => { if (event.target === dialog) dialog.close(); }));
     $("#actionReconnect").addEventListener("click",() => { actionsDialog.close(); reconnect(); });
+    $("#actionFocus").addEventListener("click",() => {
+      const url = activeSession()?.focus_url;
+      actionsDialog.close();
+      if (url) location.href = url;
+    });
     $("#actionAttach").addEventListener("click",() => { actionsDialog.close(); choosePhoto(); });
     $("#actionNew").addEventListener("click",() => { actionsDialog.close(); openLauncher(); });
     $("#duplicate").addEventListener("click",() => {
       const item = activeSession(); actionsDialog.close(); if (item?.kind) create(item.kind,item.project || ".");
     });
     $("#rename").addEventListener("click",() => {
-      actionsDialog.close(); $("#sessionName").value = selected; renameDialog.showModal(); setTimeout(() => $("#sessionName").select(),100);
+      actionsDialog.close(); $("#sessionName").value = activeSession()?.display_name || selected; renameDialog.showModal(); setTimeout(() => $("#sessionName").select(),100);
     });
     $("#renameForm").addEventListener("submit",async event => {
       event.preventDefault(); const old = selected, name = $("#sessionName").value.trim();

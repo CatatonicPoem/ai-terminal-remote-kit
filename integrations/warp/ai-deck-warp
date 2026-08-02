@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: ai-deck-warp [--prepare|--status]
+
+Share the current Warp terminal through AI Deck. With no option, the command
+creates or resumes the terminal's persistent tmux session and attaches to it.
+
+  --prepare  Create or update the session without attaching.
+  --status   Print the matching session name; fail if it does not exist.
+EOF
+}
+
+fail() {
+    printf 'ai-deck-warp: %s\n' "$1" >&2
+    exit 1
+}
+
+mode="attach"
+case "${1:-}" in
+    "") ;;
+    --prepare) mode="prepare" ;;
+    --status) mode="status" ;;
+    --help|-h)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+[[ $# -le 1 ]] || fail "only one option is supported"
+
+[[ "${TERM_PROGRAM:-}" == "WarpTerminal" ]] || fail "run this command inside Warp"
+[[ -z "${TMUX:-}" ]] || fail "this terminal is already inside tmux"
+
+warp_uuid="${WARP_TERMINAL_SESSION_UUID:-}"
+[[ "$warp_uuid" =~ ^[a-fA-F0-9]{32}$ ]] || fail "Warp did not provide a valid terminal session UUID"
+warp_uuid="$(printf '%s' "$warp_uuid" | tr '[:upper:]' '[:lower:]')"
+
+focus_url="${WARP_FOCUS_URL:-}"
+[[ "$focus_url" == "warp://session/$warp_uuid" ]] || fail "Warp did not provide a matching focus URL"
+
+tmux_bin="${AI_DECK_WARP_TMUX_BIN:-${AI_TERMINAL_TMUX_BIN:-}}"
+if [[ -z "$tmux_bin" ]]; then
+    tmux_bin="$(command -v tmux || true)"
+fi
+[[ -x "$tmux_bin" ]] || fail "tmux is unavailable"
+
+tmux_args=()
+tmux_socket="${AI_DECK_WARP_TMUX_SOCKET:-}"
+if [[ -n "$tmux_socket" ]]; then
+    [[ "$tmux_socket" =~ ^[a-zA-Z0-9_.-]{1,64}$ ]] || fail "invalid tmux socket name"
+    tmux_args=(-L "$tmux_socket")
+fi
+
+run_tmux() {
+    "$tmux_bin" "${tmux_args[@]}" "$@"
+}
+
+matching_sessions=()
+while IFS=$'\t' read -r candidate candidate_uuid; do
+    if [[ "$candidate_uuid" == "$warp_uuid" ]]; then
+        matching_sessions+=("$candidate")
+    fi
+done < <(run_tmux list-sessions -F $'#{session_name}\t#{@ai_warp_uuid}' 2>/dev/null || true)
+
+if (( ${#matching_sessions[@]} > 1 )); then
+    fail "multiple tmux sessions claim this Warp terminal UUID"
+fi
+
+if (( ${#matching_sessions[@]} == 1 )); then
+    session_name="${matching_sessions[0]}"
+elif [[ "$mode" == "status" ]]; then
+    fail "this Warp terminal is not shared"
+else
+    session_name="warp-$warp_uuid"
+fi
+
+if [[ "$mode" == "status" ]]; then
+    printf '%s\n' "$session_name"
+    exit 0
+fi
+
+shell_bin="${SHELL:-/bin/zsh}"
+[[ -x "$shell_bin" ]] || fail "configured shell is not executable: $shell_bin"
+shell_name="$(basename -- "$shell_bin")"
+case "$shell_name" in
+    zsh|bash|fish) ;;
+    *) fail "Warp sharing supports zsh, bash, or fish; found $shell_name" ;;
+esac
+
+restore_initial_cwd=0
+if ! run_tmux has-session -t "$session_name" 2>/dev/null; then
+    if run_tmux has-session -t "warp-$warp_uuid" 2>/dev/null; then
+        fail "the default session name is already owned by another process"
+    fi
+    run_tmux new-session -d -e "AI_DECK_WARP_INITIAL_CWD=$PWD" -s "$session_name" -c "$PWD" "$shell_bin" -i
+    restore_initial_cwd=1
+fi
+
+pane_dead="$(run_tmux display-message -p -t "$session_name:." '#{pane_dead}')"
+if [[ "$pane_dead" == "1" ]]; then
+    run_tmux set-environment -t "$session_name" AI_DECK_WARP_INITIAL_CWD "$PWD"
+    run_tmux respawn-pane -k -c "$PWD" -t "$session_name:." "$shell_bin" -i
+    restore_initial_cwd=1
+fi
+if [[ "$restore_initial_cwd" == "1" ]]; then
+    # The nested shell, not this helper, expands the tmux session environment variable.
+    # shellcheck disable=SC2016
+    run_tmux send-keys -l -t "$session_name:." 'cd -- "$AI_DECK_WARP_INITIAL_CWD"; unset AI_DECK_WARP_INITIAL_CWD'
+    run_tmux send-keys -t "$session_name:." Enter
+fi
+
+display_name="$(basename -- "$PWD")"
+[[ -n "$display_name" && "$display_name" != "/" ]] || display_name="Warp"
+existing_display_name="$(run_tmux show-option -qv -t "$session_name" @ai_display_name)"
+
+run_tmux set-option -t "$session_name" @ai_kind warp
+run_tmux set-option -t "$session_name" @ai_source warp
+run_tmux set-option -t "$session_name" @ai_warp_uuid "$warp_uuid"
+run_tmux set-option -t "$session_name" @ai_focus_url "$focus_url"
+run_tmux set-option -t "$session_name" @ai_owner warp-companion
+if [[ -z "$existing_display_name" ]]; then
+    run_tmux set-option -t "$session_name" @ai_display_name "$display_name"
+fi
+run_tmux set-window-option -t "$session_name:" window-size largest
+run_tmux set-option -t "$session_name" status off
+
+if [[ "$mode" == "prepare" ]]; then
+    printf '%s\n' "$session_name"
+    exit 0
+fi
+
+[[ -t 0 && -t 1 ]] || fail "attaching requires an interactive terminal"
+
+exec "$tmux_bin" "${tmux_args[@]}" attach-session -t "$session_name"
