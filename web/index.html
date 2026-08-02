@@ -448,7 +448,7 @@
       else conversationRequest += 1;
     }
     function openLauncher() { setLaunchMode("new"); loadProjects(); launcher.showModal(); }
-    async function create(kind, chosenProject = project.value, mode = launchMode, conversation = null) {
+    async function create(kind, chosenProject = project.value, mode = "new", conversation = null) {
       try {
         launcher.close(); toast(mode === "continue" ? "Resuming conversation…" : "Starting agent…");
         const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject,mode,conversation})});

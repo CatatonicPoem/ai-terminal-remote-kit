@@ -98,6 +98,10 @@ class PwaAssetTests(unittest.TestCase):
         self.assertIn("if (frameName === name) continue", self.html)
         self.assertIn("if (!document.hidden) refresh()", self.html)
 
+    def test_continue_mode_is_explicit_and_does_not_leak_into_new_sessions(self) -> None:
+        self.assertIn('mode = "new", conversation = null', self.html)
+        self.assertIn('create(item.kind,item.project,"continue",item.id)', self.html)
+
 
 class DashboardPwaResponseTests(unittest.TestCase):
     @classmethod
