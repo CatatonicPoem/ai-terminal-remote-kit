@@ -97,8 +97,10 @@ class DashboardTests(unittest.TestCase):
             (
                 "/bin/zsh",
                 "-lc",
-                "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
-                f"claude --resume {conversation}; exec /bin/zsh -l",
+                (
+                    "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
+                    f"claude --resume {conversation}; exec /bin/zsh -l"
+                ),
             ),
         )
 
