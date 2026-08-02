@@ -15,6 +15,7 @@ Features include:
 
 - WSL and Windows Codex/Claude launchers
 - multiple independent sessions
+- project-aware continuation of the 10 most recent Codex and Claude conversations
 - project picker, cloning, renaming, reconnecting, and ending sessions
 - persistent 50,000-line read-only history
 - image upload from Photos, Camera, clipboard, or drag-and-drop
@@ -55,6 +56,10 @@ Claude accounts.
 
 That's it — launch a tab and your agent will keep running even if your phone
 locks or the browser disconnects.
+
+The launcher has `New` and `Continue` modes. Continue shows a touch-friendly
+list of saved Codex and Claude conversations for the selected project and
+resumes the exact conversation you tap, without opening a terminal picker.
 
 > **Tiny but important safety note:** this is a real remote terminal, not a
 > demo webpage. Never use Tailscale Funnel or public port forwarding. A new

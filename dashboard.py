@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,7 +22,11 @@ PROJECTS = os.environ.get(
 PROJECTS_PATH = Path(PROJECTS).resolve()
 STATIC = Path(__file__).with_name("web")
 HISTORY_LINE_LIMIT = 50000
+CONVERSATION_LIMIT = 10
 SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")
+CONVERSATION_ID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 WINDOWS_POWERSHELL = os.environ.get(
     "AI_TERMINAL_WINDOWS_POWERSHELL",
     "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
@@ -48,6 +53,46 @@ WSL_COMMANDS = {
         )
     ),
 }
+WSL_RESUME_COMMANDS = {
+    "wsl-codex": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_WSL_CODEX_RESUME_COMMAND",
+                "/bin/bash -lc 'codex resume {conversation} --no-alt-screen; "
+                "exec /bin/bash -l'",
+            )
+        )
+    ),
+    "wsl-claude": tuple(
+        shlex.split(
+            os.environ.get(
+                "AI_TERMINAL_WSL_CLAUDE_RESUME_COMMAND",
+                "/bin/bash -lc 'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
+                "claude --resume {conversation}; exec /bin/bash -l'",
+            )
+        )
+    ),
+}
+CONVERSATION_ROOTS = {
+    "wsl-codex": Path(
+        os.environ.get(
+            "AI_TERMINAL_WSL_CODEX_SESSIONS",
+            str(Path.home() / ".codex" / "sessions"),
+        )
+    ),
+    "wsl-claude": Path(
+        os.environ.get(
+            "AI_TERMINAL_WSL_CLAUDE_PROJECTS",
+            str(Path.home() / ".claude" / "projects"),
+        )
+    ),
+}
+for conversation_kind, variable in {
+    "windows-codex": "AI_TERMINAL_WINDOWS_CODEX_SESSIONS",
+    "windows-claude": "AI_TERMINAL_WINDOWS_CLAUDE_PROJECTS",
+}.items():
+    if os.environ.get(variable):
+        CONVERSATION_ROOTS[conversation_kind] = Path(os.environ[variable])
 SCROLL_LOCKS = {}
 SCROLL_LOCKS_GUARD = threading.Lock()
 
@@ -245,8 +290,167 @@ def project_path(project):
     return target, relative
 
 
-def session_command(kind, project):
+def clean_title(value):
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return text[:117] + "…" if len(text) > 118 else text
+
+
+def expected_conversation_cwd(kind, project):
+    root = WINDOWS_PROJECTS if kind.startswith("windows-") else PROJECTS
+    root = root.replace("\\", "/").rstrip("/")
+    return root if project == "." else f"{root}/{project}"
+
+
+def same_cwd(left, right):
+    def canonical(value):
+        return str(value or "").replace("\\", "/").rstrip("/").casefold()
+
+    return canonical(left) == canonical(right)
+
+
+def read_json_lines(path):
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    yield json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+    except OSError:
+        return
+
+
+def read_json_tail(path, byte_limit=256 * 1024):
+    try:
+        with path.open("rb") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            start = max(0, size - byte_limit)
+            stream.seek(start)
+            if start:
+                stream.readline()
+            for line in stream:
+                try:
+                    yield json.loads(line.decode("utf-8", errors="replace"))
+                except (json.JSONDecodeError, TypeError):
+                    continue
+    except OSError:
+        return
+
+
+def conversation_item(path, kind, project, conversation_id, title):
+    modified = path.stat().st_mtime
+    return {
+        "id": conversation_id,
+        "kind": kind,
+        "project": project,
+        "title": title or "Untitled conversation",
+        "updated": datetime.fromtimestamp(modified, timezone.utc).isoformat(),
+        "modified": modified,
+    }
+
+
+def codex_conversation(path, kind, project):
+    records = read_json_lines(path)
+    meta = next(records, None)
+    if not meta or meta.get("type") != "session_meta":
+        return None
+    payload = meta.get("payload", {})
+    conversation_id = payload.get("id")
+    if (
+        payload.get("source") != "cli"
+        or not CONVERSATION_ID_RE.fullmatch(str(conversation_id or ""))
+        or not same_cwd(payload.get("cwd"), expected_conversation_cwd(kind, project))
+    ):
+        return None
+    title = ""
+    for record in records:
+        event = record.get("payload", {})
+        if record.get("type") == "event_msg" and event.get("type") == "user_message":
+            title = clean_title(event.get("message"))
+            if title:
+                break
+    return conversation_item(path, kind, project, conversation_id, title)
+
+
+def claude_conversation(path, kind, project):
+    conversation_id = path.stem
+    if not CONVERSATION_ID_RE.fullmatch(conversation_id):
+        return None
+    ai_title = ""
+    last_prompt = ""
+    for record in read_json_tail(path):
+        if record.get("type") == "ai-title":
+            ai_title = clean_title(record.get("aiTitle")) or ai_title
+        elif record.get("type") == "last-prompt":
+            value = record.get("lastPrompt", {})
+            if isinstance(value, dict):
+                last_prompt = clean_title(value.get("lastPrompt")) or last_prompt
+    first_prompt = ""
+    if not ai_title and not last_prompt:
+        for record in read_json_lines(path):
+            if record.get("type") != "user":
+                continue
+            content = record.get("message", {}).get("content")
+            if isinstance(content, str) and not content.lstrip().startswith("<"):
+                first_prompt = clean_title(content)
+                break
+    return conversation_item(
+        path, kind, project, conversation_id, ai_title or first_prompt or last_prompt
+    )
+
+
+def conversations(project="."):
+    _, project = project_path(project)
+    result = []
+    for kind, root in CONVERSATION_ROOTS.items():
+        if not root.is_dir() or (kind.startswith("windows-") and not WINDOWS_PROJECTS):
+            continue
+        if kind.endswith("codex"):
+            paths = root.glob("*/*/*/*.jsonl")
+            parser = codex_conversation
+        else:
+            encoded = re.sub(
+                r"[^a-zA-Z0-9]", "-", expected_conversation_cwd(kind, project)
+            ).casefold()
+            project_dir = next(
+                (
+                    path
+                    for path in root.iterdir()
+                    if path.is_dir() and path.name.casefold() == encoded
+                ),
+                None,
+            )
+            paths = project_dir.glob("*.jsonl") if project_dir else ()
+            parser = claude_conversation
+        try:
+            recent = sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)[:50]
+        except OSError:
+            continue
+        for path in recent:
+            try:
+                item = parser(path, kind, project)
+                if item:
+                    result.append(item)
+            except OSError:
+                continue
+    result.sort(key=lambda item: item["modified"], reverse=True)
+    for item in result:
+        item.pop("modified", None)
+    return result[:CONVERSATION_LIMIT]
+
+
+def session_command(kind, project, resume=False, conversation_id=None):
+    conversation_id = str(conversation_id or "")
+    if resume and not conversation_id:
+        raise ValueError("Choose a conversation to continue")
+    if conversation_id and not CONVERSATION_ID_RE.fullmatch(conversation_id):
+        raise ValueError("invalid conversation")
     if kind in WSL_COMMANDS:
+        if resume:
+            return tuple(
+                part.replace("{conversation}", conversation_id)
+                for part in WSL_RESUME_COMMANDS[kind]
+            )
         return WSL_COMMANDS[kind]
     if not WINDOWS_PROJECTS or not WINDOWS_NPM_BIN:
         raise ValueError(
@@ -263,7 +467,14 @@ def session_command(kind, project):
         if kind == "windows-codex"
         else "$env:CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN='1'; "
     )
-    launch_args = " --no-alt-screen" if kind == "windows-codex" else ""
+    if kind == "windows-codex":
+        launch_args = (
+            f" resume {conversation_id} --no-alt-screen"
+            if resume and conversation_id
+            else " --no-alt-screen"
+        )
+    else:
+        launch_args = f" --resume {conversation_id}" if resume and conversation_id else ""
     return (
         WINDOWS_POWERSHELL,
         "-NoLogo",
@@ -277,9 +488,9 @@ def session_command(kind, project):
     )
 
 
-def create_session(kind, project="."):
+def create_session(kind, project=".", resume=False, conversation_id=None):
     cwd, project = project_path(project)
-    command = session_command(kind, project)
+    command = session_command(kind, project, resume, conversation_id)
     name = unique_name(kind)
     run_tmux("new-session", "-d", "-s", name, "-c", str(cwd), *command)
     run_tmux("set-option", "-t", name, "@ai_kind", kind)
@@ -406,6 +617,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sessions":
             self.send_json({"sessions": sessions()})
             return
+        if path == "/api/conversations":
+            try:
+                query = urllib.parse.parse_qs(parsed.query)
+                self.send_json(
+                    {"conversations": conversations(query.get("project", ["."])[0])}
+                )
+            except (ValueError, OSError) as exc:
+                self.send_json({"error": str(exc)}, 400)
+            return
         history_match = re.fullmatch(r"/api/sessions/([^/]+)/history", path)
         if history_match:
             try:
@@ -500,10 +720,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = min(int(self.headers.get("Content-Length", "0")), 4096)
             payload = json.loads(self.rfile.read(length))
-            kind = payload.get("kind")
+            kind = str(payload.get("kind", ""))
             if kind not in KINDS:
                 raise ValueError("invalid session kind")
-            name = create_session(kind, payload.get("project", "."))
+            mode = str(payload.get("mode", "new"))
+            if mode not in {"new", "continue"}:
+                raise ValueError("invalid launch mode")
+            name = create_session(
+                kind,
+                payload.get("project", "."),
+                mode == "continue",
+                payload.get("conversation"),
+            )
             self.send_json({"name": name}, 201)
         except (ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
             self.send_json({"error": str(exc)}, 400)

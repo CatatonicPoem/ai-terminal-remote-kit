@@ -117,7 +117,11 @@
     .field label { color:var(--muted); font-size:11px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; }
     select,input { width:100%; min-height:50px; border:1px solid var(--line); border-radius:14px; outline:0; background:#090f17; padding:0 14px; }
     select:focus,input:focus { border-color:var(--blue); box-shadow:0 0 0 3px #65a9ff1c; }
+    .launch-mode { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-bottom:16px; padding:4px; border:1px solid #263449; border-radius:15px; background:#090f17; }
+    .launch-mode button { min-height:44px; border:0; border-radius:11px; background:transparent; color:var(--muted); font-size:13px; font-weight:850; }
+    .launch-mode button.active { background:#1b2a3e; color:var(--text); box-shadow:inset 0 0 0 1px #41658e,0 4px 14px #0005; }
     .launch-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .launch-grid[hidden] { display:none; }
     .launch {
       --accent:var(--blue); position:relative; min-height:104px; overflow:hidden; border:1px solid #2a3850; border-radius:17px;
       background:linear-gradient(145deg,#182333,#0e141e); padding:15px; color:var(--text); text-align:left;
@@ -129,6 +133,15 @@
     .launch small { color:var(--muted); font-size:11px; }
     .launch[data-kind$="claude"] { --accent:var(--purple); }
     .launch[data-kind^="windows"] { --accent:var(--amber); }
+    .conversation-list { display:grid; gap:8px; }
+    .conversation-list[hidden] { display:none; }
+    .conversation-status { min-height:92px; display:grid; place-items:center; padding:20px; border:1px dashed #314159; border-radius:16px; color:var(--muted); text-align:center; }
+    .conversation { --accent:var(--blue); width:100%; min-height:72px; display:flex; align-items:center; gap:12px; border:1px solid #293950; border-radius:16px; background:#111925; padding:11px 13px; text-align:left; }
+    .conversation:active { transform:scale(.985); border-color:var(--accent); background:#182335; }
+    .conversation-badge { width:42px; height:42px; flex:none; display:grid; place-items:center; border-radius:12px; background:#1c293b; color:var(--accent); font:850 12px/1 ui-monospace,monospace; }
+    .conversation-copy { min-width:0; flex:1; }
+    .conversation-copy strong { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:13px; line-height:1.25; }
+    .conversation-copy small { display:block; margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:10px; }
 
     .action-list { display:grid; gap:8px; }
     .menu-action { min-height:54px; width:100%; display:flex; align-items:center; gap:13px; border:1px solid #27364a; border-radius:15px; background:#111925; padding:8px 13px; text-align:left; }
@@ -218,14 +231,19 @@
   <dialog id="launcher">
     <div class="sheet">
       <div class="grabber"></div>
-      <div class="sheet-head"><div><h2>New agent</h2><p>Choose where and what to run.</p></div><button class="close" data-close="launcher" aria-label="Close">×</button></div>
+      <div class="sheet-head"><div><h2 id="launcherTitle">New agent</h2><p id="launcherSubtitle">Start a fresh conversation.</p></div><button class="close" data-close="launcher" aria-label="Close">×</button></div>
+      <div class="launch-mode" role="group" aria-label="Conversation mode">
+        <button class="active" type="button" data-launch-mode="new" aria-pressed="true">＋ New</button>
+        <button type="button" data-launch-mode="continue" aria-pressed="false">↻ Continue</button>
+      </div>
       <div class="field"><label for="project">Working project</label><select id="project"><option value=".">All projects</option></select></div>
-      <div class="launch-grid">
+      <div class="launch-grid" id="launchGrid">
         <button class="launch" data-kind="wsl-codex"><span class="platform">WSL · Linux</span><strong>Codex</strong><small>Native Linux CLI</small></button>
         <button class="launch" data-kind="wsl-claude"><span class="platform">WSL · Linux</span><strong>Claude</strong><small>Native Linux CLI</small></button>
         <button class="launch" data-kind="windows-codex"><span class="platform">Windows</span><strong>Codex</strong><small>PowerShell CLI</small></button>
         <button class="launch" data-kind="windows-claude"><span class="platform">Windows</span><strong>Claude</strong><small>PowerShell CLI</small></button>
       </div>
+      <div class="conversation-list" id="conversationList" aria-live="polite" hidden></div>
     </div>
   </dialog>
 
@@ -261,6 +279,7 @@
     const frames = new Map();
     let selected = localStorage.getItem("selectedSession") || "";
     let known = [], toastTimer, historyOpen = false, historyRequest = 0;
+    let launchMode = "new", conversationRequest = 0;
 
     const kindInfo = {
       "wsl-codex": { label:"WSL Codex", accent:"#65a9ff" },
@@ -335,14 +354,67 @@
         project.replaceChildren(...payload.projects.map(item => new Option(item.label,item.value)));
         project.value = localStorage.getItem("lastProject") || ".";
         if (!project.value) project.value = ".";
+        if (launchMode === "continue") loadConversations();
       } catch {}
     }
-    function openLauncher() { loadProjects(); launcher.showModal(); }
-    async function create(kind, chosenProject = project.value) {
+    function relativeTime(value) {
+      const seconds = Math.max(0,Math.floor((Date.now() - new Date(value).getTime()) / 1000));
+      if (seconds < 60) return "just now";
+      if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+      if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+      if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+      return new Date(value).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    }
+    async function loadConversations() {
+      const request = ++conversationRequest;
+      const list = $("#conversationList");
+      list.replaceChildren(Object.assign(document.createElement("div"),{className:"conversation-status",textContent:"Loading conversations…"}));
       try {
-        launcher.close(); toast("Starting agent…");
-        const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject})});
-        localStorage.setItem("lastProject",chosenProject); selected = payload.name; await refresh(); scrollActiveTab(); toast(`${payload.name} is live`);
+        const payload = await api(`/api/conversations?${new URLSearchParams({project:project.value})}`);
+        if (request !== conversationRequest || launchMode !== "continue") return;
+        const items = payload.conversations || [];
+        if (!items.length) {
+          list.replaceChildren(Object.assign(document.createElement("div"),{className:"conversation-status",textContent:"No saved conversations found for this project."}));
+          return;
+        }
+        list.replaceChildren(...items.map(item => {
+          const info = kindInfo[item.kind] || {label:"Agent",accent:"#51e3a4"};
+          const button = document.createElement("button");
+          button.type = "button"; button.className = "conversation"; button.style.setProperty("--accent",info.accent);
+          button.innerHTML = '<span class="conversation-badge"></span><span class="conversation-copy"><strong></strong><small></small></span>';
+          button.querySelector(".conversation-badge").textContent = item.kind.endsWith("codex") ? "CX" : "CL";
+          button.querySelector("strong").textContent = item.title;
+          button.querySelector("small").textContent = `${info.label} · ${relativeTime(item.updated)}`;
+          button.addEventListener("click",() => create(item.kind,item.project,"continue",item.id));
+          return button;
+        }));
+      } catch (error) {
+        if (request === conversationRequest) list.replaceChildren(Object.assign(document.createElement("div"),{className:"conversation-status",textContent:error.message}));
+      }
+    }
+    function setLaunchMode(mode) {
+      launchMode = mode === "continue" ? "continue" : "new";
+      document.querySelectorAll("[data-launch-mode]").forEach(button => {
+        const active = button.dataset.launchMode === launchMode;
+        button.classList.toggle("active",active);
+        button.setAttribute("aria-pressed",String(active));
+      });
+      const continuing = launchMode === "continue";
+      $("#launchGrid").hidden = continuing;
+      $("#conversationList").hidden = !continuing;
+      $("#launcherTitle").textContent = continuing ? "Continue a conversation" : "New agent";
+      $("#launcherSubtitle").textContent = continuing
+        ? "Resume the latest conversation in this project."
+        : "Start a fresh conversation.";
+      if (continuing) loadConversations();
+      else conversationRequest += 1;
+    }
+    function openLauncher() { setLaunchMode("new"); loadProjects(); launcher.showModal(); }
+    async function create(kind, chosenProject = project.value, mode = launchMode, conversation = null) {
+      try {
+        launcher.close(); toast(mode === "continue" ? "Resuming conversation…" : "Starting agent…");
+        const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject,mode,conversation})});
+        localStorage.setItem("lastProject",chosenProject); selected = payload.name; await refresh(); scrollActiveTab(); toast(mode === "continue" ? "Conversation resumed" : `${payload.name} is live`);
       } catch (error) { toast(error.message); }
     }
     function activeSession() { return known.find(item => item.name === selected); }
@@ -458,6 +530,8 @@
     $("#refreshAll").addEventListener("click",reconnect);
     $("#historyRefresh").addEventListener("click",() => loadHistory(false));
     $("#scrollLive").addEventListener("click",closeHistory);
+    project.addEventListener("change",() => { if (launchMode === "continue") loadConversations(); });
+    document.querySelectorAll("[data-launch-mode]").forEach(button => button.addEventListener("click",() => setLaunchMode(button.dataset.launchMode)));
     $("#sessionMenu").addEventListener("click",() => {
       const item = activeSession();
       $("#actionTitle").textContent = item?.name || "Session";

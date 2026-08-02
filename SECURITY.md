@@ -2,8 +2,8 @@
 
 This application provides an interactive shell with the permissions and
 credentials of the account running it. Anyone who can reach it can read
-terminal history, launch authenticated AI CLIs, inspect project names, upload
-files, and end sessions.
+terminal history and saved conversation titles, resume conversations, launch
+authenticated AI CLIs, inspect project names, upload files, and end sessions.
 
 Required deployment rules:
 
@@ -21,4 +21,3 @@ authentication. Tailscale access control is the security boundary.
 
 Before sharing a release, run `python3 audit_release.py` and inspect every file
 in the archive manually.
-

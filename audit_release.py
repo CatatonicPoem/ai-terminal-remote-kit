@@ -17,7 +17,16 @@ FORBIDDEN_NAMES = {
     "web data",
     "vpn tokens",
 }
-FORBIDDEN_SUFFIXES = {".log", ".pem", ".key", ".p12", ".pfx", ".png", ".pyc"}
+FORBIDDEN_SUFFIXES = {
+    ".jsonl",
+    ".key",
+    ".log",
+    ".p12",
+    ".pem",
+    ".pfx",
+    ".png",
+    ".pyc",
+}
 TEXT_PATTERNS = {
     "private key": re.compile(r"BEGIN [A-Z ]*PRIVATE KEY"),
     "email address": re.compile(
