@@ -6,10 +6,12 @@ data_dir="${AI_DECK_WARP_DATA_DIR:-$HOME/.local/share/ai-deck/warp}"
 bin_dir="${AI_DECK_WARP_BIN_DIR:-$HOME/.local/bin}"
 workflow_dir="${AI_DECK_WARP_WORKFLOW_DIR:-$HOME/.warp/workflows}"
 launch_config_dir="${AI_DECK_WARP_LAUNCH_CONFIG_DIR:-$HOME/.warp/launch_configurations}"
+tab_config_dir="${AI_DECK_WARP_TAB_CONFIG_DIR:-$HOME/.warp/tab_configs}"
 installed_helper="$data_dir/ai-deck-warp"
 command_link="$bin_dir/ai-deck-warp"
 workflow_file="$workflow_dir/ai-deck.yaml"
 launch_config_file="$launch_config_dir/ai-deck.yaml"
+tab_config_file="$tab_config_dir/ai-deck.toml"
 marker="# Managed by AI Deck Warp integration"
 launch_cwd="${AI_DECK_WARP_LAUNCH_CWD:-$HOME}"
 
@@ -44,13 +46,21 @@ if [[ -f "$launch_config_file" ]] && ! grep -Fqx "$marker" "$launch_config_file"
     printf 'Refusing to replace unmanaged Warp launch configuration: %s\n' "$launch_config_file" >&2
     exit 1
 fi
+if [[ -f "$tab_config_file" ]] && ! grep -Fqx "$marker" "$tab_config_file"; then
+    printf 'Refusing to replace unmanaged Warp tab configuration: %s\n' "$tab_config_file" >&2
+    exit 1
+fi
 
-mkdir -p "$data_dir" "$bin_dir" "$workflow_dir" "$launch_config_dir"
+mkdir -p "$data_dir" "$bin_dir" "$workflow_dir" "$launch_config_dir" "$tab_config_dir"
 install -m 0755 "$root/ai-deck-warp" "$installed_helper"
 ln -sfn "$installed_helper" "$command_link"
 
 yaml_command="${command_link//\'/\'\'}"
 yaml_launch_cwd="${launch_cwd//\'/\'\'}"
+toml_command="${command_link//\\/\\\\}"
+toml_command="${toml_command//\"/\\\"}"
+toml_launch_cwd="${launch_cwd//\\/\\\\}"
+toml_launch_cwd="${toml_launch_cwd//\"/\\\"}"
 cat >"$workflow_file" <<EOF
 $marker
 name: Share this Warp terminal in AI Deck
@@ -77,8 +87,22 @@ windows:
           commands:
             - exec: '$yaml_command'
 EOF
-chmod 0644 "$workflow_file" "$launch_config_file"
+cat >"$tab_config_file" <<EOF
+$marker
+name = "AI Deck Shared Terminal"
+title = "AI Deck Shared"
+color = "cyan"
+
+[[panes]]
+id = "main"
+type = "terminal"
+directory = "$toml_launch_cwd"
+commands = ["$toml_command"]
+is_focused = true
+EOF
+chmod 0644 "$workflow_file" "$launch_config_file" "$tab_config_file"
 
 printf 'Installed optional Warp integration.\n'
 printf 'Open Warp Workflows and choose "Share this Warp terminal in AI Deck".\n'
 printf 'For a new shared tab, open the "AI Deck Shared Terminal" Launch Configuration.\n'
+printf 'The same entry is available in Warp Tab Configs.\n'

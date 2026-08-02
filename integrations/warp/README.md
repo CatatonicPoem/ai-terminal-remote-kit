@@ -9,8 +9,8 @@ startup files remain unchanged.
 Run `./integrations/warp/install.sh`. For an existing idle terminal, choose
 **Share this Warp terminal in AI Deck** from Warp's Workflows menu. For a new
 shared tab, open the **AI Deck Shared Terminal** Launch Configuration from the
-Command Palette or the new-tab menu. Both paths enter a nested shell owned by
-tmux; Warp and AI Deck then attach to that same terminal.
+Command Palette, new-tab menu, or Tab Configs. Both paths enter a nested shell
+owned by tmux; Warp and AI Deck then attach to that same terminal.
 
 The Launch Configuration starts in the home directory by default. Set
 `AI_DECK_WARP_LAUNCH_CWD` to an existing absolute directory when running the
@@ -22,6 +22,7 @@ The installer adds only:
 - `~/.local/bin/ai-deck-warp`, as a symlink to the installed helper
 - `~/.warp/workflows/ai-deck.yaml`
 - `~/.warp/launch_configurations/ai-deck.yaml`
+- `~/.warp/tab_configs/ai-deck.toml`
 
 It does not edit shell startup files or Warp preferences. Installer reruns are
 idempotent and refuse to replace unrelated files.
@@ -55,5 +56,5 @@ this companion:
 
 ## Remove
 
-Run `./integrations/warp/uninstall.sh`. It removes only the four installed
+Run `./integrations/warp/uninstall.sh`. It removes only the five installed
 integration artifacts and deliberately leaves active tmux sessions running.
