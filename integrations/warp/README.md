@@ -1,23 +1,27 @@
 # Optional Warp integration
 
 This companion turns a Warp terminal into a persistent AI Deck session without
-patching or forking Warp. It is opt-in: the main AI Deck installer and existing
-Warp terminals are unchanged until this module is installed and its Workflow
-is selected.
+patching or forking Warp. It is opt-in: the main AI Deck installer and shell
+startup files remain unchanged.
 
 ## Install
 
-Run `./integrations/warp/install.sh`, then choose **Share this Warp terminal in
-AI Deck** from Warp's Workflows menu. The command enters a nested shell owned by
-tmux. Warp and AI Deck then attach to that same terminal. The integration does
-not attempt to move the terminal's existing shell or running foreground process:
-macOS does not provide a supported way to migrate them to tmux's PTY.
+Run `./integrations/warp/install.sh`. For an existing idle terminal, choose
+**Share this Warp terminal in AI Deck** from Warp's Workflows menu. For a new
+shared tab, open the **AI Deck Shared Terminal** Launch Configuration from the
+Command Palette or the new-tab menu. Both paths enter a nested shell owned by
+tmux; Warp and AI Deck then attach to that same terminal.
+
+The Launch Configuration starts in the home directory by default. Set
+`AI_DECK_WARP_LAUNCH_CWD` to an existing absolute directory when running the
+installer to choose another starting directory.
 
 The installer adds only:
 
 - `~/.local/share/ai-deck/warp/ai-deck-warp`
 - `~/.local/bin/ai-deck-warp`, as a symlink to the installed helper
 - `~/.warp/workflows/ai-deck.yaml`
+- `~/.warp/launch_configurations/ai-deck.yaml`
 
 It does not edit shell startup files or Warp preferences. Installer reruns are
 idempotent and refuse to replace unrelated files.
@@ -30,7 +34,7 @@ idempotent and refuse to replace unrelated files.
   through tmux user options.
 - The largest attached client controls the tmux window size. A phone sees a
   viewport into a desktop-sized terminal instead of shrinking the desktop.
-- Selecting the Workflow starts a new nested shell. Unix does not provide a
+- Both entry points start a new nested shell. Unix does not provide a
   supported way to move the already-running parent shell and its child process
   into a different PTY.
 - Warp renders the shared tmux client as a conventional full-screen terminal.
@@ -44,11 +48,12 @@ idempotent and refuse to replace unrelated files.
 Warp documents local shell Warpification and the session environment used by
 this companion:
 
+- https://docs.warp.dev/terminal/sessions/launch-configurations
 - https://docs.warp.dev/terminal/warpify/subshells
 - https://github.com/warpdotdev/warp/blob/master/app/src/terminal/focus_env.rs
 - https://github.com/tmux/tmux/wiki/FAQ#what-is-the-passthrough-escape-sequence-and-how-do-i-use-it
 
 ## Remove
 
-Run `./integrations/warp/uninstall.sh`. It removes only the three installed
+Run `./integrations/warp/uninstall.sh`. It removes only the four installed
 integration artifacts and deliberately leaves active tmux sessions running.

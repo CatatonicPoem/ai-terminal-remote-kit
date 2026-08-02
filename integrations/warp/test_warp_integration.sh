@@ -15,6 +15,8 @@ export HOME="$test_root/home"
 export AI_DECK_WARP_DATA_DIR="$test_root/data"
 export AI_DECK_WARP_BIN_DIR="$test_root/bin"
 export AI_DECK_WARP_WORKFLOW_DIR="$test_root/workflows"
+export AI_DECK_WARP_LAUNCH_CONFIG_DIR="$test_root/launch-configurations"
+export AI_DECK_WARP_LAUNCH_CWD="$HOME/projects/demo"
 export AI_DECK_WARP_SKIP_APP_CHECK=1
 mkdir -p "$HOME/projects/demo"
 
@@ -25,6 +27,14 @@ mkdir -p "$HOME/projects/demo"
 [[ -L "$AI_DECK_WARP_BIN_DIR/ai-deck-warp" ]]
 grep -Fqx '# Managed by AI Deck Warp integration' "$AI_DECK_WARP_WORKFLOW_DIR/ai-deck.yaml"
 grep -Fq "command: '$AI_DECK_WARP_BIN_DIR/ai-deck-warp'" "$AI_DECK_WARP_WORKFLOW_DIR/ai-deck.yaml"
+grep -Fqx '# Managed by AI Deck Warp integration' "$AI_DECK_WARP_LAUNCH_CONFIG_DIR/ai-deck.yaml"
+grep -Fq 'name: AI Deck Shared Terminal' "$AI_DECK_WARP_LAUNCH_CONFIG_DIR/ai-deck.yaml"
+grep -Fq "cwd: '$AI_DECK_WARP_LAUNCH_CWD'" "$AI_DECK_WARP_LAUNCH_CONFIG_DIR/ai-deck.yaml"
+grep -Fq "exec: '$AI_DECK_WARP_BIN_DIR/ai-deck-warp'" "$AI_DECK_WARP_LAUNCH_CONFIG_DIR/ai-deck.yaml"
+if AI_DECK_WARP_LAUNCH_CWD=relative/path "$root/install.sh" >/dev/null 2>&1; then
+    printf 'relative Warp launch directory was accepted\n' >&2
+    exit 1
+fi
 
 export TERM_PROGRAM=WarpTerminal
 export WARP_TERMINAL_SESSION_UUID=0123456789abcdef0123456789abcdef
@@ -33,6 +43,7 @@ export AI_DECK_WARP_TMUX_SOCKET="$socket_name"
 AI_DECK_WARP_TMUX_BIN="$(command -v tmux)"
 export AI_DECK_WARP_TMUX_BIN
 export SHELL=/bin/zsh
+export TERM=xterm-256color
 
 cd "$HOME/projects/demo"
 expected_cwd="$(pwd -P)"
@@ -58,7 +69,7 @@ expect -f - <<'EOF'
 set timeout 5
 log_user 0
 spawn -noecho $env(AI_DECK_WARP_BIN_DIR)/ai-deck-warp
-send -- "printf 'AI_DECK_WARP_ATTACH_OK\\n'\r"
+send -- "printf 'AI_DECK_%s\\n' WARP_ATTACH_OK\r"
 expect "AI_DECK_WARP_ATTACH_OK"
 send "\002d"
 expect eof
@@ -78,6 +89,7 @@ fi
 "$root/uninstall.sh" >/dev/null
 [[ ! -e "$AI_DECK_WARP_BIN_DIR/ai-deck-warp" ]]
 [[ ! -e "$AI_DECK_WARP_WORKFLOW_DIR/ai-deck.yaml" ]]
+[[ ! -e "$AI_DECK_WARP_LAUNCH_CONFIG_DIR/ai-deck.yaml" ]]
 [[ ! -e "$AI_DECK_WARP_DATA_DIR/ai-deck-warp" ]]
 
 printf 'Warp integration tests passed.\n'
