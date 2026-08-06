@@ -238,6 +238,8 @@
       </div>
       <div class="field"><label for="project">Working project</label><select id="project"><option value=".">All projects</option></select></div>
       <div class="launch-grid" id="launchGrid">
+        <button class="launch" data-kind="macos-codex"><span class="platform">macOS</span><strong>Codex</strong><small>Native Mac CLI</small></button>
+        <button class="launch" data-kind="macos-claude"><span class="platform">macOS</span><strong>Claude</strong><small>Native Mac CLI</small></button>
         <button class="launch" data-kind="wsl-codex"><span class="platform">WSL · Linux</span><strong>Codex</strong><small>Native Linux CLI</small></button>
         <button class="launch" data-kind="wsl-claude"><span class="platform">WSL · Linux</span><strong>Claude</strong><small>Native Linux CLI</small></button>
         <button class="launch" data-kind="windows-codex"><span class="platform">Windows</span><strong>Codex</strong><small>PowerShell CLI</small></button>
@@ -282,6 +284,8 @@
     let launchMode = "new", conversationRequest = 0;
 
     const kindInfo = {
+      "macos-codex": { label:"Mac Codex", accent:"#65a9ff" },
+      "macos-claude": { label:"Mac Claude", accent:"#bf8cff" },
       "wsl-codex": { label:"WSL Codex", accent:"#65a9ff" },
       "wsl-claude": { label:"WSL Claude", accent:"#bf8cff" },
       "windows-codex": { label:"Win Codex", accent:"#55d5f4" },
@@ -357,6 +361,16 @@
         if (launchMode === "continue") loadConversations();
       } catch {}
     }
+    async function loadConfig() {
+      const payload = await api("/api/config");
+      const enabled = new Set(payload.enabled_kinds || []);
+      document.querySelectorAll(".launch").forEach(button => { button.hidden = !enabled.has(button.dataset.kind); });
+    }
+    async function initialize() {
+      try { await loadConfig(); }
+      catch { document.querySelectorAll(".launch").forEach(button => { button.hidden = true; }); setConnection(false); }
+      await refresh(); loadProjects();
+    }
     function relativeTime(value) {
       const seconds = Math.max(0,Math.floor((Date.now() - new Date(value).getTime()) / 1000));
       if (seconds < 60) return "just now";
@@ -410,7 +424,7 @@
       else conversationRequest += 1;
     }
     function openLauncher() { setLaunchMode("new"); loadProjects(); launcher.showModal(); }
-    async function create(kind, chosenProject = project.value, mode = launchMode, conversation = null) {
+    async function create(kind, chosenProject = project.value, mode = "new", conversation = null) {
       try {
         launcher.close(); toast(mode === "continue" ? "Resuming conversation…" : "Starting agent…");
         const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject,mode,conversation})});
@@ -577,7 +591,7 @@
       const file = [...(event.dataTransfer?.files || [])].find(item => item.type.startsWith("image/"));
       if (file) { event.preventDefault(); attachImage(file); }
     });
-    refresh(); loadProjects();
+    initialize();
   </script>
 </body>
 </html>
