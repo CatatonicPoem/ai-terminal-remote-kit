@@ -161,6 +161,32 @@ class TerminalProxyTests(unittest.TestCase):
         with patch.object(terminal_proxy, "ALLOWED_TAILSCALE_LOGIN", ""):
             self.assertFalse(handler.authorized_request())
 
+    def test_terminal_proxy_rejects_cross_site_origin(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
+        handler.headers["Origin"] = "https://evil.example"
+        self.assertFalse(handler.valid_client_origin())
+
+    def test_terminal_proxy_accepts_matching_origin(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
+        handler.headers["Origin"] = "https://mac.example-tailnet.ts.net:9443"
+        self.assertTrue(handler.valid_client_origin())
+
+    def test_terminal_proxy_allows_missing_origin_for_native_clients(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
+        self.assertTrue(handler.valid_client_origin())
+
+    def test_terminal_proxy_rejects_origin_without_host(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Origin"] = "https://mac.example-tailnet.ts.net:9443"
+        self.assertFalse(handler.valid_client_origin())
+
 
 if __name__ == "__main__":
     unittest.main()

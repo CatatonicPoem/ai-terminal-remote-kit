@@ -724,6 +724,18 @@ class Handler(BaseHTTPRequestHandler):
     def reject_unauthorized_request(self):
         if self.authorized_request():
             return False
+        if self.headers.get("Tailscale-User-Login") and not ALLOWED_TAILSCALE_LOGIN:
+            self.send_json(
+                {
+                    "error": (
+                        "remote access now requires "
+                        "AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN in .env; "
+                        "rerun ./install.sh to add it"
+                    )
+                },
+                403,
+            )
+            return True
         self.send_json({"error": "unauthorized Tailscale identity"}, 403)
         return True
 

@@ -153,6 +153,20 @@ Open the HTTPS URL shown by `tailscale serve status` from a signed-in phone or
 iPad in the same tailnet. Use Tailscale access controls to restrict which
 identities or devices can reach the laptop.
 
+## Upgrading from an earlier version
+
+The dashboard now rejects remote requests unless the caller's Tailscale login
+matches `AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN`. Existing installs that pull
+this version will see `403 Forbidden` on every remote request until that value
+is set. Rerun `./install.sh` (it records the current Tailscale login in
+`.env`), or add the line manually:
+
+```bash
+AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN=you@example.com
+```
+
+Local access from the same machine (`127.0.0.1`) keeps working either way.
+
 ## Checks
 
 On macOS:

@@ -8,6 +8,7 @@ import http.client
 import os
 import select
 import socket
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
@@ -37,6 +38,21 @@ class Handler(BaseHTTPRequestHandler):
             supplied_login, ALLOWED_TAILSCALE_LOGIN
         )
 
+    def valid_client_origin(self) -> bool:
+        """Reject cross-site requests before the Origin header is rewritten.
+
+        ttyd's own --check-origin can no longer protect against cross-site
+        WebSocket hijacking once this proxy rewrites Origin to loopback, so
+        the browser-supplied Origin must match the request Host here first.
+        Requests without an Origin header (curl, native clients) are allowed;
+        they are not subject to cross-site request forgery.
+        """
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        host = self.headers.get("Host", "")
+        return bool(host) and urllib.parse.urlparse(origin).netloc == host
+
     def reject_unauthorized_request(self) -> None:
         body = b"Forbidden\n"
         self.send_response(403)
@@ -61,6 +77,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self) -> None:
         if not self.authorized_request():
+            self.reject_unauthorized_request()
+            return
+        if not self.valid_client_origin():
             self.reject_unauthorized_request()
             return
         if self.headers.get("Upgrade", "").lower() == "websocket":
