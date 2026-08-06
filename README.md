@@ -140,6 +140,30 @@ chmod +x install.sh uninstall.sh run-dashboard.sh attach-session
 ./install.sh
 ```
 
+### Restrict Tailscale access first
+
+Do this **before** running any `tailscale serve` command. This app has no
+login of its own — the Origin check only blocks cross-site request forgery,
+it is not authentication — so your Tailscale policy is the only thing
+deciding who gets a writable shell. A tailnet whose policy has no ACL
+section allows **every device and shared user** by default.
+
+In the Tailscale admin console, open **Access controls** and scope this host
+to your own identity. Minimal example (adding any `acls` section replaces
+the default allow-all):
+
+```jsonc
+"acls": [
+  {
+    "action": "accept",
+    "src": ["<your-tailscale-login>"],
+    "dst": ["<this-host>:443", "<this-host>:9443"]
+  }
+]
+```
+
+### Enable private Serve routing
+
 The WSL installer creates three system services and prints the private
 Tailscale Serve commands:
 
@@ -149,9 +173,14 @@ sudo tailscale serve --https=443 --set-path=/terminal --bg http://127.0.0.1:7681
 tailscale serve status
 ```
 
-Open the HTTPS URL shown by `tailscale serve status` from a signed-in phone or
-iPad in the same tailnet. Use Tailscale access controls to restrict which
-identities or devices can reach the laptop.
+### Verify who can reach it
+
+Open the HTTPS URL shown by `tailscale serve status` from your own signed-in
+phone or iPad — it should load. Then confirm the lockout: from a device or
+identity **not** listed in your ACL (or with your ACL rule temporarily
+removed), the same URL must fail to connect. If it loads for an identity you
+did not list, stop and fix the policy before using the terminal remotely.
+Never use Tailscale Funnel, public port forwarding, or a non-loopback bind.
 
 ## Upgrading from an earlier version
 

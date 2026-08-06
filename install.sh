@@ -211,9 +211,20 @@ EOF
             && curl -fsS -H "Tailscale-User-Login: $tailscale_login" \
                 http://127.0.0.1:7682/terminal/ >/dev/null 2>&1; then
             printf '\nmacOS services are running on loopback only.\n'
-            printf 'Configure a private, unused Tailscale HTTPS port (never Funnel):\n\n'
+            printf '\nStep 1 - restrict your Tailscale policy BEFORE exposing anything.\n'
+            printf 'A tailnet without an ACL section allows every device by default.\n'
+            printf 'In the Tailscale admin console (Access controls), scope this host\n'
+            printf 'to your own identity, for example:\n\n'
+            printf '  "acls": [\n'
+            printf '    {"action": "accept",\n'
+            printf '     "src": ["<your-tailscale-login>"],\n'
+            printf '     "dst": ["<this-host>:9443"]}\n'
+            printf '  ]\n\n'
+            printf 'Step 2 - enable private HTTPS routing (never Funnel):\n\n'
             printf '  tailscale serve --https=9443 --bg 7682\n\n'
-            printf 'Then run: tailscale serve status\n'
+            printf 'Step 3 - verify: open the URL from tailscale serve status on YOUR\n'
+            printf 'device (it should load), then from a device or identity outside the\n'
+            printf 'ACL (it must fail to connect).\n'
             return
         fi
         sleep 0.1
@@ -336,10 +347,22 @@ EOF
     sudo systemctl enable --now ai-terminal-tmux ai-terminal-dashboard ai-terminal-ttyd
 
     printf '\nServices are running on loopback only.\n'
-    printf 'Next, configure private Tailscale routing (never Funnel):\n\n'
+    printf '\nStep 1 - restrict your Tailscale policy BEFORE exposing anything.\n'
+    printf 'A tailnet without an ACL section allows every device by default, and on\n'
+    printf 'WSL the /terminal route is a writable shell with no login of its own.\n'
+    printf 'In the Tailscale admin console (Access controls), scope this host to\n'
+    printf 'your own identity, for example:\n\n'
+    printf '  "acls": [\n'
+    printf '    {"action": "accept",\n'
+    printf '     "src": ["<your-tailscale-login>"],\n'
+    printf '     "dst": ["<this-host>:443"]}\n'
+    printf '  ]\n\n'
+    printf 'Step 2 - enable private Tailscale routing (never Funnel):\n\n'
     printf '  sudo tailscale serve --https=443 --set-path=/ --bg 7690\n'
     printf '  sudo tailscale serve --https=443 --set-path=/terminal --bg http://127.0.0.1:7681/terminal\n\n'
-    printf 'Then run: tailscale serve status\n'
+    printf 'Step 3 - verify: open the URL from tailscale serve status on YOUR\n'
+    printf 'device (it should load), then from a device or identity outside the\n'
+    printf 'ACL (it must fail to connect).\n'
 }
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
