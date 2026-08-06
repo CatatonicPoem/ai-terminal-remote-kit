@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import io
+import json
 import os
 import subprocess
 import tempfile
 import time
 import unittest
 import zlib
+from contextlib import redirect_stdout
 from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
@@ -274,6 +277,84 @@ class UploadHygieneTests(unittest.TestCase):
             dashboard.cleanup_uploads(upload_dir)
             self.assertFalse(stale.exists())
             self.assertTrue(fresh.exists())
+
+    def test_upload_response_excludes_absolute_host_path(self) -> None:
+        minimal_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + self.png_chunk(b"IHDR", bytes(13))
+            + self.png_chunk(b"IDAT", b"\x00")
+            + self.png_chunk(b"IEND", b"")
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            projects_path = Path(temporary_directory).resolve()
+            session = {
+                "name": "wsl-claude",
+                "project": ".",
+                "kind": "wsl-claude",
+            }
+            with patch.object(dashboard, "PROJECTS_PATH", projects_path), patch.object(
+                dashboard, "sessions", return_value=[session]
+            ), patch.object(
+                dashboard, "run_tmux", return_value=self.completed()
+            ):
+                result = dashboard.attach_upload(
+                    "wsl-claude", "private-photo.png", "image/png", minimal_png
+                )
+        # The response must carry no absolute path and no path separators at
+        # all: only the opaque stored basename.
+        self.assertNotIn("path", result)
+        self.assertNotIn(str(projects_path), json.dumps(result))
+        self.assertNotIn("/", result["name"])
+        self.assertNotIn("\\", result["name"])
+        self.assertTrue(result["name"].endswith(".png"))
+
+    def completed(
+        self, stdout: str = "", returncode: int = 0
+    ) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess((), returncode, stdout=stdout, stderr="")
+
+
+class LogAndErrorHygieneTests(unittest.TestCase):
+    def test_log_message_strips_query_string(self) -> None:
+        handler = object.__new__(dashboard.Handler)
+        handler.client_address = ("198.51.100.7", 54321)
+        handler.command = "POST"
+        handler.request_version = "HTTP/1.1"
+        handler.path = "/api/uploads?session=secret-session&filename=private-photo.png"
+        handler.requestline = (
+            "POST /api/uploads?session=secret-session"
+            "&filename=private-photo.png HTTP/1.1"
+        )
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            handler.log_message('"%s" %s %s', handler.requestline, "201", "-")
+        logged = stream.getvalue()
+        self.assertIn("/api/uploads", logged)
+        self.assertNotIn("secret-session", logged)
+        self.assertNotIn("private-photo.png", logged)
+        self.assertNotIn("?", logged)
+
+    def test_subprocess_error_maps_to_fixed_client_message(self) -> None:
+        error = subprocess.CalledProcessError(
+            1, ["/usr/bin/tmux", "new-session", "-c", "/home/example/projects/secret"]
+        )
+        message = dashboard.public_error(error)
+        self.assertEqual(message, dashboard.GENERIC_REQUEST_ERROR)
+        self.assertNotIn("tmux", message)
+        self.assertNotIn("secret", message)
+        self.assertNotIn("/home/example", message)
+
+    def test_os_error_maps_to_fixed_client_message(self) -> None:
+        error = OSError(2, "No such file or directory: /home/example/projects/secret")
+        message = dashboard.public_error(error)
+        self.assertEqual(message, dashboard.GENERIC_REQUEST_ERROR)
+        self.assertNotIn("secret", message)
+
+    def test_value_error_message_is_preserved(self) -> None:
+        self.assertEqual(
+            dashboard.public_error(ValueError("invalid session")),
+            "invalid session",
+        )
 
 
 class TerminalProxyTests(unittest.TestCase):

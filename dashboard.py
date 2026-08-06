@@ -817,7 +817,10 @@ def attach_upload(session_name, filename, content_type, body):
     buffer_name = f"ai-upload-{uuid.uuid4().hex[:10]}"
     run_tmux("set-buffer", "-b", buffer_name, prompt)
     run_tmux("paste-buffer", "-d", "-b", buffer_name, "-t", session_name)
-    return {"path": visible_path, "name": saved_name}
+    # Return only the stored basename. The absolute host path (visible_path)
+    # is pasted into the session for the agent to read, but must never be sent
+    # back to the remote client.
+    return {"name": saved_name}
 
 
 def scroll_session(session_name, action, lines=5):
@@ -854,11 +857,38 @@ def scroll_session(session_name, action, lines=5):
         return {"mode": "scroll", **scroll_state(session_name)}
 
 
+GENERIC_REQUEST_ERROR = "The terminal service could not complete that request"
+
+
+def public_error(exc):
+    """Map an exception to a client-safe error message.
+
+    Curated ValueError (and its json.JSONDecodeError subclass) messages are
+    intentional, non-revealing text and are returned verbatim. Subprocess and
+    OS errors can carry full command lines and absolute host paths, so they are
+    collapsed to a fixed message; the caller logs the exception type only.
+    """
+    if isinstance(exc, (OSError, subprocess.SubprocessError)):
+        return GENERIC_REQUEST_ERROR
+    return str(exc)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "AI-Terminal-Dashboard/1"
 
     def log_message(self, fmt, *args):
-        print(f"{self.address_string()} - {fmt % args}", flush=True)
+        # Strip the query string before logging so upload metadata (session
+        # names, filenames) sent in the URL never lands in journald. Mirrors
+        # the sanitizing done in terminal_proxy.py's log_message override.
+        message = fmt % args
+        requestline = getattr(self, "requestline", "")
+        if requestline:
+            sanitized_path = self.path.split("?", 1)[0]
+            sanitized_request_line = (
+                f"{self.command} {sanitized_path} {self.request_version}"
+            )
+            message = message.replace(requestline, sanitized_request_line)
+        print(f"{self.address_string()} - {message}", flush=True)
 
     def send_headers(self, status, content_type, length=None):
         self.send_response(status)
@@ -883,6 +913,14 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(value, separators=(",", ":")).encode()
         self.send_headers(status, "application/json; charset=utf-8", len(body))
         self.wfile.write(body)
+
+    def send_error_json(self, exc, status=400):
+        # Log the exception type only. The full exception text can contain the
+        # tmux/PowerShell command line and absolute paths, and stdout here is
+        # captured by journald, so only a non-revealing breadcrumb is recorded.
+        if isinstance(exc, (OSError, subprocess.SubprocessError)):
+            self.log_message("request failed: %s", type(exc).__name__)
+        self.send_json({"error": public_error(exc)}, status)
 
     def valid_origin(self):
         origin = self.headers.get("Origin")
@@ -933,7 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                     {"conversations": conversations(query.get("project", ["."])[0])}
                 )
             except (ValueError, OSError) as exc:
-                self.send_json({"error": str(exc)}, 400)
+                self.send_error_json(exc)
             return
         history_match = re.fullmatch(r"/api/sessions/([^/]+)/history", path)
         if history_match:
@@ -946,7 +984,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             except (ValueError, subprocess.SubprocessError) as exc:
-                self.send_json({"error": str(exc)}, 400)
+                self.send_error_json(exc)
             return
         if path == "/api/projects":
             projects = [{"value": ".", "label": "All projects"}] + [
@@ -1010,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
                 json.JSONDecodeError,
                 subprocess.SubprocessError,
             ) as exc:
-                self.send_json({"error": str(exc)}, 400)
+                self.send_error_json(exc)
             return
         if parsed.path == "/api/uploads":
             try:
@@ -1028,7 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self.send_json(result, 201)
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                self.send_json({"error": str(exc)}, 400)
+                self.send_error_json(exc)
             return
         if parsed.path != "/api/sessions":
             self.send_json({"error": "not found"}, 404)
@@ -1050,7 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             self.send_json({"name": name}, 201)
         except (ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
-            self.send_json({"error": str(exc)}, 400)
+            self.send_error_json(exc)
 
     def do_PATCH(self):
         if self.reject_unauthorized_request():
@@ -1074,7 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
             run_tmux("rename-session", "-t", old_name, new_name)
             self.send_json({"name": new_name})
         except (ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
-            self.send_json({"error": str(exc)}, 400)
+            self.send_error_json(exc)
 
     def do_DELETE(self):
         if self.reject_unauthorized_request():
