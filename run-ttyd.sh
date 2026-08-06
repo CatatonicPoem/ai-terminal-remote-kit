@@ -29,6 +29,7 @@ exec "$ttyd_bin" \
     --base-path /terminal \
     --ping-interval 10 \
     --client-option fontSize=14 \
+    --client-option customGlyphs=false \
     --client-option titleFixed=AI-Terminal \
     --client-option disableLeaveAlert=true \
     "$root/attach-session"
