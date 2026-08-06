@@ -165,6 +165,15 @@ for conversation_kind, variable in {
         CONVERSATION_ROOTS[conversation_kind] = Path(os.environ[variable])
 SCROLL_LOCKS = {}
 SCROLL_LOCKS_GUARD = threading.Lock()
+UPLOAD_DIR_NAME = ".ai-uploads"
+UPLOAD_MAX_AGE_SECONDS = 24 * 60 * 60
+UPLOAD_GIT_EXCLUDE_ENTRY = ".ai-uploads/"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Ancillary PNG chunks that can carry text, timestamps, or EXIF metadata.
+PNG_METADATA_CHUNKS = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
+# JPEG APP1..APP15 (except APP14, the Adobe color-transform hint that decoders
+# need) plus COM: all can carry EXIF/XMP/ICC/comment metadata.
+JPEG_METADATA_MARKERS = (set(range(0xE1, 0xF0)) - {0xEE}) | {0xFE}
 
 
 def run_tmux(*args, check=True):
@@ -602,6 +611,110 @@ def create_session(kind, project=".", resume=False, conversation_id=None):
     return name
 
 
+def sanitize_jpeg(body):
+    """Return the JPEG with APPn/COM metadata segments removed.
+
+    Walks the marker stream up to SOS; the entropy-coded remainder cannot hold
+    metadata and is copied verbatim. Raises ValueError on anything that does
+    not parse as a JPEG, so unsanitizable uploads are rejected outright.
+    """
+    if body[:2] != b"\xff\xd8":
+        raise ValueError("Upload is not a valid JPEG image")
+    output = bytearray(b"\xff\xd8")
+    index = 2
+    while index + 4 <= len(body):
+        if body[index] != 0xFF:
+            raise ValueError("Upload is not a valid JPEG image")
+        marker = body[index + 1]
+        if marker == 0xFF:
+            index += 1  # fill byte
+            continue
+        if marker == 0xDA:  # SOS: entropy-coded data follows, copy the rest
+            output += body[index:]
+            return bytes(output)
+        length = int.from_bytes(body[index + 2 : index + 4], "big")
+        segment_end = index + 2 + length
+        if length < 2 or segment_end > len(body):
+            raise ValueError("Upload is not a valid JPEG image")
+        if marker not in JPEG_METADATA_MARKERS:
+            output += body[index:segment_end]
+        index = segment_end
+    raise ValueError("Upload is not a valid JPEG image")
+
+
+def sanitize_png(body):
+    """Return the PNG with tEXt/zTXt/iTXt/eXIf/tIME chunks removed."""
+    if not body.startswith(PNG_SIGNATURE):
+        raise ValueError("Upload is not a valid PNG image")
+    output = bytearray(PNG_SIGNATURE)
+    index = len(PNG_SIGNATURE)
+    while index + 8 <= len(body):
+        length = int.from_bytes(body[index : index + 4], "big")
+        chunk_type = body[index + 4 : index + 8]
+        chunk_end = index + 12 + length  # length + type + data + CRC
+        if chunk_end > len(body):
+            raise ValueError("Upload is not a valid PNG image")
+        if chunk_type not in PNG_METADATA_CHUNKS:
+            output += body[index:chunk_end]
+        if chunk_type == b"IEND":
+            return bytes(output)
+        index = chunk_end
+    raise ValueError("Upload is not a valid PNG image")
+
+
+def sanitize_image(content_type, body):
+    if content_type == "image/jpeg":
+        return sanitize_jpeg(body)
+    if content_type == "image/png":
+        return sanitize_png(body)
+    raise ValueError("Only JPEG and PNG uploads can be sanitized")
+
+
+def ensure_git_exclude(project_dir):
+    """Keep .ai-uploads/ out of git in the selected project, if it is a repo."""
+    git_dir = project_dir / ".git"
+    if not git_dir.is_dir():
+        return
+    exclude = git_dir / "info" / "exclude"
+    try:
+        existing = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+        if UPLOAD_GIT_EXCLUDE_ENTRY in existing.splitlines():
+            return
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as stream:
+            if existing and not existing.endswith("\n"):
+                stream.write("\n")
+            stream.write(UPLOAD_GIT_EXCLUDE_ENTRY + "\n")
+    except OSError:
+        pass
+
+
+def cleanup_uploads(upload_dir, max_age=UPLOAD_MAX_AGE_SECONDS):
+    """Delete uploaded files older than max_age seconds."""
+    if not upload_dir.is_dir():
+        return
+    cutoff = time.time() - max_age
+    for item in upload_dir.iterdir():
+        try:
+            if item.is_file() and item.stat().st_mtime < cutoff:
+                item.unlink()
+        except OSError:
+            continue
+
+
+def cleanup_all_uploads():
+    try:
+        upload_dirs = [PROJECTS_PATH / UPLOAD_DIR_NAME] + [
+            item / UPLOAD_DIR_NAME
+            for item in PROJECTS_PATH.iterdir()
+            if item.is_dir()
+        ]
+    except OSError:
+        return
+    for upload_dir in upload_dirs:
+        cleanup_uploads(upload_dir)
+
+
 def attach_upload(session_name, filename, content_type, body):
     if not SESSION_RE.fullmatch(session_name):
         raise ValueError("invalid session")
@@ -611,20 +724,28 @@ def attach_upload(session_name, filename, content_type, body):
     allowed_types = {
         "image/jpeg": ".jpg",
         "image/png": ".png",
-        "image/webp": ".webp",
-        "image/gif": ".gif",
     }
-    suffix = allowed_types.get(content_type.split(";", 1)[0].lower())
+    content_type = content_type.split(";", 1)[0].lower()
+    suffix = allowed_types.get(content_type)
     if not suffix:
-        raise ValueError("Use a JPEG, PNG, WebP, or GIF image")
+        raise ValueError(
+            "Use a JPEG or PNG image; the dashboard re-encodes other formats"
+        )
+    body = sanitize_image(content_type, body)
     _, project = project_path(session.get("project", "."))
-    upload_dir = PROJECTS_PATH / ("" if project == "." else project) / ".ai-uploads"
+    project_dir = PROJECTS_PATH / ("" if project == "." else project)
+    upload_dir = project_dir / UPLOAD_DIR_NAME
     upload_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ensure_git_exclude(project_dir)
     stem = re.sub(r"[^a-zA-Z0-9_.-]+", "-", Path(filename).stem).strip(".-")
     stem = (stem or "image")[:48]
-    saved_name = f"{int(time.time())}-{stem}{suffix}"
+    saved_name = f"{int(time.time())}-{uuid.uuid4().hex[:6]}-{stem}{suffix}"
     target = upload_dir / saved_name
-    target.write_bytes(body)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(target, flags, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(body)
+    cleanup_uploads(upload_dir)
     relative = target.relative_to(PROJECTS_PATH)
     if session.get("kind", "").startswith("windows-"):
         if not WINDOWS_PROJECTS:
@@ -919,5 +1040,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    cleanup_all_uploads()
     os.chdir(STATIC)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

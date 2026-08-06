@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
+import time
 import unittest
+import zlib
 from email.message import Message
+from pathlib import Path
 from unittest.mock import patch
 
 import dashboard
@@ -131,6 +136,92 @@ class DashboardTests(unittest.TestCase):
         handler.headers["Tailscale-User-Login"] = "other-login"
         with patch.object(dashboard, "ALLOWED_TAILSCALE_LOGIN", "owner-login"):
             self.assertFalse(handler.authorized_request())
+
+
+class UploadHygieneTests(unittest.TestCase):
+    @staticmethod
+    def jpeg_segment(marker: int, payload: bytes) -> bytes:
+        return bytes((0xFF, marker)) + (len(payload) + 2).to_bytes(2, "big") + payload
+
+    @staticmethod
+    def png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(chunk_type + data)
+        return len(data).to_bytes(4, "big") + chunk_type + data + crc.to_bytes(4, "big")
+
+    def test_jpeg_exif_and_comment_segments_are_stripped(self) -> None:
+        body = (
+            b"\xff\xd8"
+            + self.jpeg_segment(0xE0, b"JFIF\x00\x01\x02\x01\x00\x48\x00\x48\x00\x00")
+            + self.jpeg_segment(0xE1, b"Exif\x00\x00SYNTHETIC-GPS-PAYLOAD")
+            + self.jpeg_segment(0xFE, b"synthetic comment")
+            + self.jpeg_segment(0xDB, bytes(65))
+            + self.jpeg_segment(0xDA, b"\x01\x00")
+            + b"\x12\x34\xff\xd9"
+        )
+        sanitized = dashboard.sanitize_image("image/jpeg", body)
+        self.assertNotIn(b"Exif", sanitized)
+        self.assertNotIn(b"SYNTHETIC-GPS-PAYLOAD", sanitized)
+        self.assertNotIn(b"synthetic comment", sanitized)
+        self.assertIn(b"JFIF", sanitized)
+        self.assertIn(self.jpeg_segment(0xDB, bytes(65)), sanitized)
+        self.assertTrue(sanitized.startswith(b"\xff\xd8"))
+        self.assertTrue(sanitized.endswith(b"\x12\x34\xff\xd9"))
+
+    def test_png_text_chunks_are_stripped(self) -> None:
+        body = (
+            b"\x89PNG\r\n\x1a\n"
+            + self.png_chunk(b"IHDR", bytes(13))
+            + self.png_chunk(b"tEXt", b"Author\x00placeholder-person")
+            + self.png_chunk(b"tIME", bytes(7))
+            + self.png_chunk(b"IDAT", b"\x00")
+            + self.png_chunk(b"IEND", b"")
+        )
+        sanitized = dashboard.sanitize_image("image/png", body)
+        self.assertNotIn(b"tEXt", sanitized)
+        self.assertNotIn(b"placeholder-person", sanitized)
+        self.assertNotIn(b"tIME", sanitized)
+        self.assertIn(self.png_chunk(b"IHDR", bytes(13)), sanitized)
+        self.assertIn(self.png_chunk(b"IDAT", b"\x00"), sanitized)
+        self.assertTrue(sanitized.endswith(self.png_chunk(b"IEND", b"")))
+
+    def test_unsanitizable_uploads_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "JPEG and PNG"):
+            dashboard.sanitize_image("image/webp", b"RIFF0000WEBP")
+        with self.assertRaisesRegex(ValueError, "valid JPEG"):
+            dashboard.sanitize_image("image/jpeg", b"\x89PNG\r\n\x1a\n")
+        with self.assertRaisesRegex(ValueError, "valid PNG"):
+            dashboard.sanitize_image("image/png", b"\xff\xd8\xff\xd9")
+
+    def test_git_exclude_entry_is_written_exactly_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            project_dir = Path(temporary_directory)
+            (project_dir / ".git").mkdir()
+            dashboard.ensure_git_exclude(project_dir)
+            dashboard.ensure_git_exclude(project_dir)
+            exclude = project_dir / ".git" / "info" / "exclude"
+            self.assertEqual(
+                exclude.read_text(encoding="utf-8").splitlines().count(".ai-uploads/"),
+                1,
+            )
+
+    def test_git_exclude_is_skipped_outside_git_repositories(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            project_dir = Path(temporary_directory)
+            dashboard.ensure_git_exclude(project_dir)
+            self.assertFalse((project_dir / ".git").exists())
+
+    def test_cleanup_removes_only_uploads_older_than_a_day(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            upload_dir = Path(temporary_directory)
+            stale = upload_dir / "stale.jpg"
+            fresh = upload_dir / "fresh.jpg"
+            stale.write_bytes(b"\xff\xd8\xff\xd9")
+            fresh.write_bytes(b"\xff\xd8\xff\xd9")
+            expired = time.time() - dashboard.UPLOAD_MAX_AGE_SECONDS - 60
+            os.utime(stale, (expired, expired))
+            dashboard.cleanup_uploads(upload_dir)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
 
 
 class TerminalProxyTests(unittest.TestCase):
