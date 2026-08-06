@@ -122,6 +122,22 @@
     .field label { color:var(--muted); font-size:11px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; }
     select,input { width:100%; min-height:50px; border:1px solid var(--line); border-radius:14px; outline:0; background:#090f17; padding:0 14px; }
     select:focus,input:focus { border-color:var(--blue); box-shadow:0 0 0 3px #65a9ff1c; }
+    .project-row { display:flex; align-items:stretch; gap:8px; }
+    .project-row select { flex:1; min-width:0; }
+    .star-toggle { width:50px; flex:none; display:grid; place-items:center; border:1px solid var(--line); border-radius:14px; background:#090f17; color:var(--muted); font-size:20px; line-height:1; }
+    .star-toggle.active { color:var(--amber); border-color:#5a4a2a; background:#171207; }
+    .star-toggle:active { transform:scale(.96); }
+    .quick-picks { display:grid; gap:11px; margin-bottom:16px; }
+    .quick-picks[hidden] { display:none; }
+    .quick-group { display:grid; gap:7px; }
+    .quick-group[hidden] { display:none; }
+    .quick-label { color:var(--muted); font-size:11px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; }
+    .quick-chips { display:flex; flex-wrap:wrap; gap:7px; }
+    .quick-chip { max-width:100%; min-height:40px; display:inline-flex; align-items:center; gap:6px; border:1px solid #27364a; border-radius:13px; background:#111925; color:#d7e6fa; padding:0 13px; font-size:13px; font-weight:750; }
+    .quick-chip .chip-star { flex:none; color:var(--amber); font-size:12px; }
+    .quick-chip .chip-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px; }
+    .quick-chip.active { border-color:var(--blue); background:#182335; color:var(--text); }
+    .quick-chip:active { transform:scale(.97); }
     .launch-mode { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-bottom:16px; padding:4px; border:1px solid #263449; border-radius:15px; background:#090f17; }
     .launch-mode button { min-height:44px; border:0; border-radius:11px; background:transparent; color:var(--muted); font-size:13px; font-weight:850; }
     .launch-mode button.active { background:#1b2a3e; color:var(--text); box-shadow:inset 0 0 0 1px #41658e,0 4px 14px #0005; }
@@ -249,7 +265,17 @@
         <button class="active" type="button" data-launch-mode="new" aria-pressed="true">＋ New</button>
         <button type="button" data-launch-mode="continue" aria-pressed="false">↻ Continue</button>
       </div>
-      <div class="field"><label for="project">Working project</label><select id="project"><option value=".">All projects</option></select></div>
+      <div class="quick-picks" id="quickPicks" hidden>
+        <div class="quick-group" id="favGroup" hidden>
+          <span class="quick-label" id="favLabel">Favorites</span>
+          <div class="quick-chips" id="favChips" role="group" aria-labelledby="favLabel"></div>
+        </div>
+        <div class="quick-group" id="recentGroup" hidden>
+          <span class="quick-label" id="recentLabel">Recent</span>
+          <div class="quick-chips" id="recentChips" role="group" aria-labelledby="recentLabel"></div>
+        </div>
+      </div>
+      <div class="field"><label for="project">Working project</label><div class="project-row"><select id="project"><option value=".">All projects</option></select><button class="star-toggle" id="favToggle" type="button" aria-pressed="false" aria-label="Add to favorites" title="Favorite this project" hidden>☆</button></div></div>
       <div class="launch-grid" id="launchGrid">
         <button class="launch" data-kind="macos-codex"><span class="platform">macOS</span><strong>Codex</strong><small>Native Mac CLI</small></button>
         <button class="launch" data-kind="macos-claude"><span class="platform">macOS</span><strong>Claude</strong><small>Native Mac CLI</small></button>
@@ -309,6 +335,52 @@
     let selected = localStorage.getItem("selectedSession") || "";
     let known = [], toastTimer, historyOpen = false, historyRequest = 0, refreshInFlight = false, deferredInstallPrompt = null;
     let launchMode = "new", conversationRequest = 0;
+
+    // __PROJECT_PICKS_START__ (pure, DOM-free helpers — covered by tests/project_picks.test.js)
+    const FAVORITES_KEY = "favoriteProjects", RECENTS_KEY = "recentProjects", RECENTS_MAX = 5;
+    // value -> label for projects currently exposed by /api/projects; used to prune stale picks.
+    let projectOptions = new Map();
+    // Read a stored id list defensively: corrupt/oversized/non-string values never break the launcher.
+    function readProjectList(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const seen = new Set(), out = [];
+        for (const entry of parsed) {
+          if (typeof entry !== "string" || entry === "" || entry === "." || entry.length > 512 || seen.has(entry)) continue;
+          seen.add(entry); out.push(entry);
+          if (out.length >= 50) break;
+        }
+        return out;
+      } catch { return []; }
+    }
+    function writeProjectList(key, list) {
+      try { localStorage.setItem(key, JSON.stringify(list)); } catch {}
+    }
+    // Only surface picks whose project still exists in the current /api/projects list.
+    function favoriteProjects() { return readProjectList(FAVORITES_KEY).filter(value => projectOptions.has(value)); }
+    function recentProjects() { return readProjectList(RECENTS_KEY).filter(value => projectOptions.has(value)).slice(0, RECENTS_MAX); }
+    function isFavorite(value) { return readProjectList(FAVORITES_KEY).includes(value); }
+    function toggleFavorite(value) {
+      if (!value || value === ".") return;
+      const list = readProjectList(FAVORITES_KEY), idx = list.indexOf(value);
+      if (idx >= 0) list.splice(idx, 1); else list.unshift(value);
+      writeProjectList(FAVORITES_KEY, list);
+    }
+    function promoteRecent(value) {
+      if (!value || value === ".") return;
+      const list = readProjectList(RECENTS_KEY).filter(entry => entry !== value);
+      list.unshift(value);
+      writeProjectList(RECENTS_KEY, list.slice(0, RECENTS_MAX));
+    }
+    // Drop stale ids (projects that no longer exist) from storage.
+    function pruneStored() {
+      writeProjectList(FAVORITES_KEY, readProjectList(FAVORITES_KEY).filter(value => projectOptions.has(value)));
+      writeProjectList(RECENTS_KEY, readProjectList(RECENTS_KEY).filter(value => projectOptions.has(value)).slice(0, RECENTS_MAX));
+    }
+    // __PROJECT_PICKS_END__
 
     const kindInfo = {
       "macos-codex": { label:"Mac Codex", accent:"#65a9ff" },
@@ -390,12 +462,60 @@
       catch { setConnection(navigator.onLine ? "reconnecting" : "offline"); }
       finally { refreshInFlight = false; }
     }
+    function quickChip(value, favorite) {
+      const label = projectOptions.get(value) || value;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "quick-chip" + (project.value === value ? " active" : "");
+      button.dataset.value = value;
+      button.setAttribute("aria-label", `Select project ${label}`);
+      if (favorite) {
+        const star = document.createElement("span");
+        star.className = "chip-star"; star.setAttribute("aria-hidden", "true"); star.textContent = "★";
+        button.appendChild(star);
+      }
+      const text = document.createElement("span");
+      text.className = "chip-label"; text.textContent = label;
+      button.appendChild(text);
+      button.addEventListener("click", () => setWorkingProject(value));
+      return button;
+    }
+    function renderQuickPicks() {
+      const favs = favoriteProjects(), recents = recentProjects();
+      $("#favGroup").hidden = !favs.length;
+      $("#recentGroup").hidden = !recents.length;
+      $("#quickPicks").hidden = !favs.length && !recents.length;
+      $("#favChips").replaceChildren(...favs.map(value => quickChip(value, true)));
+      $("#recentChips").replaceChildren(...recents.map(value => quickChip(value, false)));
+    }
+    function updateFavToggle() {
+      const value = project.value, canFavorite = value !== "." && projectOptions.has(value), favorite = canFavorite && isFavorite(value);
+      const button = $("#favToggle");
+      button.hidden = !canFavorite;
+      button.textContent = favorite ? "★" : "☆";
+      button.classList.toggle("active", favorite);
+      button.setAttribute("aria-pressed", String(favorite));
+      const label = projectOptions.get(value) || value;
+      button.setAttribute("aria-label", favorite ? `Remove ${label} from favorites` : `Add ${label} to favorites`);
+    }
+    // Set the working project (same effect as choosing it in the <select>) without launching.
+    function setWorkingProject(value) {
+      if (!projectOptions.has(value)) return;
+      project.value = value;
+      updateFavToggle();
+      renderQuickPicks();
+      if (launchMode === "continue") loadConversations();
+    }
     async function loadProjects() {
       try {
         const payload = await api("/api/projects");
         project.replaceChildren(...payload.projects.map(item => new Option(item.label,item.value)));
         project.value = localStorage.getItem("lastProject") || ".";
         if (!project.value) project.value = ".";
+        projectOptions = new Map(payload.projects.map(item => [item.value, item.label]));
+        pruneStored();
+        updateFavToggle();
+        renderQuickPicks();
         if (launchMode === "continue") loadConversations();
       } catch {}
     }
@@ -466,7 +586,7 @@
       try {
         launcher.close(); toast(mode === "continue" ? "Resuming conversation…" : "Starting agent…");
         const payload = await api("/api/sessions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,project:chosenProject,mode,conversation})});
-        localStorage.setItem("lastProject",chosenProject); selected = payload.name; await refresh(); scrollActiveTab(); toast(mode === "continue" ? "Conversation resumed" : `${payload.name} is live`);
+        localStorage.setItem("lastProject",chosenProject); promoteRecent(chosenProject); selected = payload.name; await refresh(); scrollActiveTab(); toast(mode === "continue" ? "Conversation resumed" : `${payload.name} is live`);
       } catch (error) { toast(error.message); }
     }
     function activeSession() { return known.find(item => item.name === selected); }
@@ -613,7 +733,12 @@
     }));
     $("#historyRefresh").addEventListener("click",() => loadHistory(false));
     $("#scrollLive").addEventListener("click",closeHistory);
-    project.addEventListener("change",() => { if (launchMode === "continue") loadConversations(); });
+    project.addEventListener("change",() => { updateFavToggle(); renderQuickPicks(); if (launchMode === "continue") loadConversations(); });
+    $("#favToggle").addEventListener("click",() => {
+      const value = project.value;
+      if (value === "." || !projectOptions.has(value)) return;
+      toggleFavorite(value); updateFavToggle(); renderQuickPicks();
+    });
     document.querySelectorAll("[data-launch-mode]").forEach(button => button.addEventListener("click",() => setLaunchMode(button.dataset.launchMode)));
     $("#sessionMenu").addEventListener("click",() => {
       const item = activeSession();
