@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="AI Deck">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg">
-  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <title>AI Deck</title>
   <style>
     :root {
@@ -23,6 +23,7 @@
       --safe-left:env(safe-area-inset-left,0px);
     }
     * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    [hidden] { display:none!important; }
     html,body { width:100%; height:100%; margin:0; overflow:hidden; background:var(--bg); color:var(--text); font:15px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; overscroll-behavior:none; }
     button,input,select { color:inherit; font:inherit; }
     button { cursor:pointer; touch-action:manipulation; }
@@ -42,6 +43,8 @@
     .connection::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--green); box-shadow:0 0 8px #51e3a488; }
     .connection.offline { color:#ffc0c7; }
     .connection.offline::before { background:var(--red); box-shadow:0 0 8px #ff718088; }
+    .connection.reconnecting { color:#ffddb0; }
+    .connection.reconnecting::before { background:var(--amber); box-shadow:0 0 8px #ffbc6488; }
     .icon-button { width:44px; height:44px; flex:none; display:grid; place-items:center; border:0; border-radius:12px; background:transparent; color:var(--muted); font-size:21px; }
     .icon-button:active { background:var(--raised); transform:scale(.94); }
 
@@ -76,6 +79,8 @@
     .hero h1 { margin:0; font-size:clamp(31px,10vw,48px); line-height:.98; letter-spacing:-.045em; }
     .hero p { margin:13px auto 24px; color:var(--muted); font-size:15px; }
     .hero button,.primary-button { min-height:52px; border:0; border-radius:15px; padding:0 21px; background:linear-gradient(135deg,#78b8ff,#71e8c3); color:#07121e; font-weight:900; box-shadow:0 12px 35px #4b9eff31; }
+    .hero-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
+    .hero .install-secondary { border:1px solid #40516c; background:#111925; color:#bdd2ec; box-shadow:none; }
 
     .fab {
       position:absolute; z-index:6; right:max(12px,var(--safe-right)); bottom:max(12px,var(--safe-bottom));
@@ -150,6 +155,11 @@
     .menu-copy strong { display:block; font-size:14px; }
     .menu-copy small { display:block; margin-top:2px; color:var(--muted); font-size:11px; }
     .menu-action.danger .menu-icon,.menu-action.danger strong { color:var(--red); }
+    .install-steps { display:grid; gap:10px; margin:0; padding:0; list-style:none; counter-reset:install-step; }
+    .install-steps li { display:flex; align-items:center; gap:12px; min-height:48px; color:#dce6f5; }
+    .install-steps li::before { counter-increment:install-step; content:counter(install-step); width:30px; height:30px; flex:none; display:grid; place-items:center; border:1px solid #405675; border-radius:10px; background:#172437; color:#9acbff; font-weight:900; }
+    .install-steps li > span { min-width:0; }
+    .install-note { margin:16px 0 0; color:var(--muted); font-size:12px; }
     .form-actions { display:flex; gap:9px; margin-top:15px; }
     .button { min-height:49px; flex:1; border:1px solid var(--line); border-radius:14px; background:#111925; color:var(--text); font-weight:800; }
     .button.primary { border-color:#579bea; background:#4b8fdc; color:white; }
@@ -211,7 +221,10 @@
           <div class="hero-mark">&gt;_</div>
           <h1>Your agents.<br>In your pocket.</h1>
           <p>Launch Codex or Claude anywhere. Sessions stay alive when you leave.</p>
-          <button id="heroLaunch" type="button">Launch your first agent</button>
+          <div class="hero-actions">
+            <button id="heroLaunch" type="button">Launch your first agent</button>
+            <button class="install-secondary" id="installHero" type="button" hidden>Install AI Deck</button>
+          </div>
         </div>
       </div>
       <button class="scroll-fab" id="scrollFab" type="button" aria-label="Scroll terminal history">↕ <span>History</span></button>
@@ -257,6 +270,7 @@
         <button class="menu-action" id="actionAttach"><span class="menu-icon">📎</span><span class="menu-copy"><strong>Attach photo</strong><small>Photos, screenshots, camera, or image files</small></span></button>
         <button class="menu-action" id="actionReconnect"><span class="menu-icon">↻</span><span class="menu-copy"><strong>Reconnect terminal</strong><small>Reload the view without stopping the agent</small></span></button>
         <button class="menu-action" id="actionNew"><span class="menu-icon">＋</span><span class="menu-copy"><strong>New agent</strong><small>Start another Codex or Claude session</small></span></button>
+        <button class="menu-action" id="installMenu" hidden><span class="menu-icon">⇩</span><span class="menu-copy"><strong>Install AI Deck</strong><small>Open it full-screen from your Home Screen</small></span></button>
         <button class="menu-action" id="duplicate"><span class="menu-icon">⧉</span><span class="menu-copy"><strong>Clone session</strong><small>Same agent, platform, and project</small></span></button>
         <button class="menu-action" id="rename"><span class="menu-icon">✎</span><span class="menu-copy"><strong>Rename</strong><small>Make it easy to spot in the switcher</small></span></button>
         <button class="menu-action danger" id="end"><span class="menu-icon">×</span><span class="menu-copy"><strong>End session</strong><small>Stop this running agent permanently</small></span></button>
@@ -272,15 +286,28 @@
       <div class="form-actions"><button class="button" data-close="renameDialog" type="button">Cancel</button><button class="button primary" type="submit">Save</button></div>
     </form>
   </dialog>
+  <dialog id="installDialog">
+    <div class="sheet">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div><h2>Install AI Deck</h2><p>Keep the command deck one tap away.</p></div><button class="close" data-close="installDialog" type="button" aria-label="Close">×</button></div>
+      <ol class="install-steps">
+        <li id="installOpenSafari"><span>Open this address in Safari.</span></li>
+        <li><span>Tap <strong>Share</strong> in Safari.</span></li>
+        <li><span>Choose <strong>Add to Home Screen</strong>, turn on <strong>Open as Web App</strong>, then tap <strong>Add</strong>.</span></li>
+      </ol>
+      <p class="install-note">Tailscale must be connected when you open AI Deck. Running terminal sessions stay on the host if the app is suspended.</p>
+    </div>
+  </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script>
     const $ = selector => document.querySelector(selector);
     const tabs = $("#tabs"), strip = $("#sessionStrip"), stage = $("#stage"), empty = $("#empty");
-    const launcher = $("#launcher"), actionsDialog = $("#actionsDialog"), renameDialog = $("#renameDialog"), project = $("#project");
+    const launcher = $("#launcher"), actionsDialog = $("#actionsDialog"), renameDialog = $("#renameDialog"), installDialog = $("#installDialog"), project = $("#project");
+    const installActions = [$("#installHero"), $("#installMenu")];
     const frames = new Map();
     let selected = localStorage.getItem("selectedSession") || "";
-    let known = [], toastTimer, historyOpen = false, historyRequest = 0;
+    let known = [], toastTimer, historyOpen = false, historyRequest = 0, refreshInFlight = false, deferredInstallPrompt = null;
     let launchMode = "new", conversationRequest = 0;
 
     const kindInfo = {
@@ -301,15 +328,23 @@
       clearTimeout(toastTimer); $("#toast").textContent = message; $("#toast").classList.add("show");
       toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 2300);
     }
-    function setConnection(ok) {
-      $("#connection").classList.toggle("offline", !ok);
-      $("#connectionText").textContent = ok ? `${known.length} live` : "Offline";
+    function setConnection(state) {
+      const connected = state === "connected";
+      $("#connection").classList.toggle("offline", state === "offline");
+      $("#connection").classList.toggle("reconnecting", state === "reconnecting");
+      $("#connectionText").textContent = connected ? `${known.length} live` : state === "offline" ? "Offline" : "Reconnecting";
     }
     function scrollActiveTab() {
       requestAnimationFrame(() => document.querySelector(".tab.active")?.scrollIntoView({behavior:"smooth",block:"nearest",inline:"center"}));
     }
     function select(name, shouldScroll = true) {
       selected = name; localStorage.setItem("selectedSession", name);
+      if (shouldLimitTerminalFrames()) {
+        for (const [frameName, frame] of frames) {
+          if (frameName === name) continue;
+          frame.remove(); frames.delete(frameName);
+        }
+      }
       document.querySelectorAll(".tab").forEach(el => el.classList.toggle("active", el.dataset.name === name));
       document.querySelectorAll(".terminal").forEach(el => el.classList.toggle("active", el.dataset.name === name));
       if (name && !frames.has(name)) {
@@ -341,7 +376,7 @@
         });
         return button;
       }));
-      select(selected, false); setConnection(true);
+      select(selected, false); setConnection("connected");
     }
     async function api(path, options) {
       const response = await fetch(path, options), payload = await response.json();
@@ -349,8 +384,11 @@
       return payload;
     }
     async function refresh() {
+      if (refreshInFlight) return;
+      refreshInFlight = true;
       try { render((await api("/api/sessions")).sessions || []); }
-      catch { setConnection(false); }
+      catch { setConnection(navigator.onLine ? "reconnecting" : "offline"); }
+      finally { refreshInFlight = false; }
     }
     async function loadProjects() {
       try {
@@ -530,6 +568,30 @@
       if (frame) { frame.src = terminalUrl(selected) + `&reconnect=${Date.now()}`; toast("Terminal reconnected"); }
       refresh();
     }
+    function isStandalone() {
+      return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    }
+    function shouldLimitTerminalFrames() {
+      return isStandalone() || window.matchMedia("(max-width: 700px)").matches;
+    }
+    function isAppleMobile() {
+      return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    }
+    function updateInstallAction() {
+      const hidden = isStandalone() || (!deferredInstallPrompt && !isAppleMobile());
+      installActions.forEach(action => { action.hidden = hidden; });
+    }
+    async function installApp() {
+      if (!deferredInstallPrompt) {
+        $("#installOpenSafari").hidden = /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
+        installDialog.showModal();
+        return;
+      }
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      updateInstallAction();
+    }
 
     $("#newTab").addEventListener("click",openLauncher);
     $("#heroLaunch").addEventListener("click",openLauncher);
@@ -542,6 +604,10 @@
       if (file) attachImage(file);
     });
     $("#refreshAll").addEventListener("click",reconnect);
+    installActions.forEach(action => action.addEventListener("click",() => {
+      if (actionsDialog.open) actionsDialog.close();
+      installApp();
+    }));
     $("#historyRefresh").addEventListener("click",() => loadHistory(false));
     $("#scrollLive").addEventListener("click",closeHistory);
     project.addEventListener("change",() => { if (launchMode === "continue") loadConversations(); });
@@ -554,7 +620,7 @@
     });
     document.querySelectorAll(".launch").forEach(button => button.addEventListener("click",() => create(button.dataset.kind)));
     document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click",() => $(`#${button.dataset.close}`).close()));
-    [launcher,actionsDialog,renameDialog].forEach(dialog => dialog.addEventListener("click",event => { if (event.target === dialog) dialog.close(); }));
+    [launcher,actionsDialog,renameDialog,installDialog].forEach(dialog => dialog.addEventListener("click",event => { if (event.target === dialog) dialog.close(); }));
     $("#actionReconnect").addEventListener("click",() => { actionsDialog.close(); reconnect(); });
     $("#actionAttach").addEventListener("click",() => { actionsDialog.close(); choosePhoto(); });
     $("#actionNew").addEventListener("click",() => { actionsDialog.close(); openLauncher(); });
@@ -577,9 +643,20 @@
       try { const old = selected; await api(`/api/sessions/${encodeURIComponent(old)}`,{method:"DELETE"}); selected = ""; await refresh(); toast(`${old} ended`); }
       catch (error) { toast(error.message); }
     });
-    setInterval(refresh,4000);
-    window.addEventListener("online",refresh);
-    document.addEventListener("visibilitychange",() => { if (!document.hidden) refresh(); });
+    setInterval(() => { if (!document.hidden) refresh(); },4000);
+    window.addEventListener("online",() => { setConnection("reconnecting"); refresh(); });
+    window.addEventListener("offline",() => setConnection("offline"));
+    window.addEventListener("beforeinstallprompt",event => {
+      event.preventDefault(); deferredInstallPrompt = event; updateInstallAction();
+    });
+    window.addEventListener("appinstalled",() => {
+      deferredInstallPrompt = null; updateInstallAction(); toast("AI Deck installed");
+    });
+    document.addEventListener("visibilitychange",() => {
+      if (document.hidden) return;
+      setConnection(navigator.onLine ? "reconnecting" : "offline");
+      refresh();
+    });
     document.addEventListener("paste",event => {
       const file = [...(event.clipboardData?.files || [])].find(item => item.type.startsWith("image/"));
       if (file) { event.preventDefault(); attachImage(file); }
@@ -591,7 +668,7 @@
       const file = [...(event.dataTransfer?.files || [])].find(item => item.type.startsWith("image/"));
       if (file) { event.preventDefault(); attachImage(file); }
     });
-    initialize();
+    updateInstallAction(); initialize();
   </script>
 </body>
 </html>

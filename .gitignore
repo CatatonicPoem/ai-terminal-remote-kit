@@ -16,7 +16,10 @@ node_modules/
 __pycache__/
 *.pyc
 *.png
+!web/apple-touch-icon.png
+!web/icon-192.png
+!web/icon-512.png
+!web/icon-maskable-512.png
 playwright-report/
 test-results/
 dist/
-

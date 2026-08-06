@@ -162,7 +162,7 @@ value is set. Rerun `./install.sh` (it records the current Tailscale login in
 `.env`), or add the line manually:
 
 ```bash
-AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN=you@example.com
+AI_TERMINAL_ALLOWED_TAILSCALE_LOGIN=<your-tailscale-login>
 ```
 
 Local access from the same machine (`127.0.0.1`) keeps working either way.
@@ -171,6 +171,22 @@ Note for WSL installs: the `/terminal` Serve route connects to ttyd directly
 and is **not** covered by this identity check — anyone in your tailnet who can
 reach the machine can open the terminal. Restrict access with Tailscale ACLs
 (the macOS layout routes the terminal through an identity-checking proxy).
+
+## Install on a phone or tablet
+
+AI Deck installs directly from its private HTTPS page; no app store package or
+developer account is required.
+
+- On iPhone or iPad, open AI Deck in Safari, tap **Share**, choose **Add to Home
+  Screen**, enable **Open as Web App**, and tap **Add**.
+- On Android, open AI Deck in Chrome and choose **Install app** from the browser
+  menu. AI Deck also shows an install action when Chrome makes its native prompt
+  available.
+
+The installed app still requires Tailscale and the host laptop. It deliberately
+does not cache terminal output, project names, session data, or an offline copy
+of the dashboard. If the phone suspends the app, tmux keeps the agent alive on
+the host and ttyd reconnects the terminal view when the app returns.
 
 ## Checks
 

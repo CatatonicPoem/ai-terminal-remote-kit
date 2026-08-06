@@ -798,6 +798,8 @@ class Handler(BaseHTTPRequestHandler):
         content_type = (
             mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         )
+        if target.name == "manifest.json":
+            content_type = "application/manifest+json"
         if content_type.startswith("text/") or content_type in {
             "application/javascript",
             "application/manifest+json",
