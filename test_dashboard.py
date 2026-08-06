@@ -181,6 +181,27 @@ class TerminalProxyTests(unittest.TestCase):
         handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
         self.assertTrue(handler.valid_client_origin())
 
+    def test_terminal_proxy_handle_request_enforces_origin_gate(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
+        handler.headers["Origin"] = "https://evil.example"
+        handler.headers["Tailscale-User-Login"] = "owner-login"
+        rejections = []
+        handler.reject_unauthorized_request = lambda: rejections.append(True)
+        with patch.object(terminal_proxy, "ALLOWED_TAILSCALE_LOGIN", "owner-login"):
+            handler.handle_request()
+        self.assertEqual(rejections, [True])
+
+    def test_terminal_proxy_rejects_null_and_empty_origin(self) -> None:
+        handler = object.__new__(terminal_proxy.Handler)
+        handler.headers = Message()
+        handler.headers["Host"] = "mac.example-tailnet.ts.net:9443"
+        handler.headers["Origin"] = "null"
+        self.assertFalse(handler.valid_client_origin())
+        handler.headers.replace_header("Origin", "")
+        self.assertFalse(handler.valid_client_origin())
+
     def test_terminal_proxy_rejects_origin_without_host(self) -> None:
         handler = object.__new__(terminal_proxy.Handler)
         handler.headers = Message()
