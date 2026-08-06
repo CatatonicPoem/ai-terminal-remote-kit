@@ -238,9 +238,9 @@ install_wsl() {
         printf 'Supported platforms are macOS and Ubuntu WSL with systemd enabled.\n' >&2
         exit 1
     fi
-    require_command python3 'On Ubuntu WSL: sudo apt update && sudo apt install python3 tmux ttyd'
-    require_command tmux 'On Ubuntu WSL: sudo apt update && sudo apt install python3 tmux ttyd'
-    require_command ttyd 'On Ubuntu WSL: sudo apt update && sudo apt install python3 tmux ttyd'
+    require_command python3 'On Ubuntu WSL: sudo apt update && sudo apt install python3'
+    require_command tmux 'On Ubuntu WSL: sudo apt update && sudo apt install tmux'
+    require_command ttyd 'On Ubuntu 24.04 WSL: sudo apt install ttyd. Debian does not package ttyd; install the release binary from https://github.com/tsl0922/ttyd/releases'
     require_command tailscale 'Install and sign in to Tailscale inside WSL, then rerun.'
     require_command systemctl 'Enable systemd in WSL and rerun.'
     require_command sudo 'sudo is required to install system services.'

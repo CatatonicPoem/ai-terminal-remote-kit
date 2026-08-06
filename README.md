@@ -54,13 +54,19 @@ and/or Claude accounts.
 
 ### Windows with WSL
 
-1. Download this repo and open its folder from Ubuntu WSL.
+1. Download this repo and open its folder from Ubuntu WSL. This is tested on
+   Ubuntu 24.04 LTS (which ships `ttyd` 1.7.4).
 2. Install the small Linux dependencies:
 
    ```bash
    sudo apt update
    sudo apt install python3 tmux ttyd
    ```
+
+   Debian does not package `ttyd` (`apt install ttyd` reports "no installation
+   candidate"). On Debian, install `python3` and `tmux` with apt and install
+   `ttyd` from its official release binary at
+   https://github.com/tsl0922/ttyd/releases.
 
 3. Install Tailscale inside WSL, sign in to your own tailnet, and make sure
    WSL has systemd enabled.
@@ -109,16 +115,21 @@ recipient access to somebody else's existing installation.
 ## Requirements
 
 - macOS with Homebrew, or Windows with Ubuntu WSL and systemd enabled
+  (tested on Ubuntu 24.04 LTS)
 - Python 3, tmux, and ttyd on the host running the dashboard
 - Tailscale installed on that host and signed into the recipient's tailnet
 - Codex and/or Claude installed and already authenticated on that laptop
 
-On Ubuntu WSL:
+On Ubuntu WSL (tested on 24.04 LTS):
 
 ```bash
 sudo apt update
 sudo apt install python3 tmux ttyd
 ```
+
+On Debian, `ttyd` is not in the apt repositories — install `python3` and
+`tmux` with apt and add `ttyd` from its official release binary at
+https://github.com/tsl0922/ttyd/releases.
 
 Install Tailscale using its current official WSL/Linux instructions. Do not
 copy another person's Tailscale state, SSH keys, browser profile, or CLI
