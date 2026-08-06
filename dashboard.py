@@ -167,13 +167,22 @@ SCROLL_LOCKS = {}
 SCROLL_LOCKS_GUARD = threading.Lock()
 UPLOAD_DIR_NAME = ".ai-uploads"
 UPLOAD_MAX_AGE_SECONDS = 24 * 60 * 60
-UPLOAD_GIT_EXCLUDE_ENTRY = ".ai-uploads/"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-# Ancillary PNG chunks that can carry text, timestamps, or EXIF metadata.
-PNG_METADATA_CHUNKS = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
-# JPEG APP1..APP15 (except APP14, the Adobe color-transform hint that decoders
-# need) plus COM: all can carry EXIF/XMP/ICC/comment metadata.
-JPEG_METADATA_MARKERS = (set(range(0xE1, 0xF0)) - {0xEE}) | {0xFE}
+# PNG is sanitized with an allowlist: only chunks needed to render the image
+# are kept, so unknown/private chunks and metadata (tEXt/zTXt/iTXt/eXIf/tIME,
+# iCCP profile descriptions, and anything else) are dropped by default. APNG
+# animation chunks are included so animated PNGs survive.
+PNG_KEEP_CHUNKS = {
+    b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM",
+    b"sRGB", b"bKGD", b"sBIT", b"pHYs", b"acTL", b"fcTL", b"fdAT",
+}
+# JPEG markers that carry no length field and are handled without a payload.
+JPEG_STANDALONE_MARKERS = {0x01} | set(range(0xD0, 0xD8))  # TEM, RST0..RST7
+# Segments that can hold EXIF/XMP/ICC/comment metadata. APP0 (JFIF) and APP14
+# (Adobe) are dropped too unless they carry only their expected identifier, so
+# oversized or spoofed APP0/APP14 payloads cannot smuggle data through.
+JPEG_METADATA_MARKERS = set(range(0xE0, 0xF0)) | {0xFE}
+JPEG_APP_SIGNATURES = {0xE0: (b"JFIF\x00", b"JFXX\x00"), 0xEE: (b"Adobe",)}
 
 
 def run_tmux(*args, check=True):
@@ -611,39 +620,85 @@ def create_session(kind, project=".", resume=False, conversation_id=None):
     return name
 
 
-def sanitize_jpeg(body):
-    """Return the JPEG with APPn/COM metadata segments removed.
+def _keep_jpeg_app_segment(marker, payload):
+    """Decide whether an APPn/COM segment is safe to keep.
 
-    Walks the marker stream up to SOS; the entropy-coded remainder cannot hold
-    metadata and is copied verbatim. Raises ValueError on anything that does
-    not parse as a JPEG, so unsanitizable uploads are rejected outright.
+    Only APP0 (JFIF) and APP14 (Adobe) are kept, and only when they carry
+    exactly their expected identifier and no more than their standard size.
+    That drops JFXX thumbnails, oversized/spoofed APP0/APP14 payloads, and
+    every other APPn/COM segment (EXIF, XMP, ICC, comments).
+    """
+    signatures = JPEG_APP_SIGNATURES.get(marker)
+    if not signatures or not payload.startswith(signatures):
+        return False
+    if marker == 0xE0:  # JFIF header is 14 bytes; anything longer is a thumbnail
+        return payload.startswith(b"JFIF\x00") and len(payload) <= 14
+    if marker == 0xEE:  # Adobe APP14 is 12 bytes
+        return len(payload) <= 12
+    return False
+
+
+def sanitize_jpeg(body):
+    """Return the JPEG stripped of every metadata-bearing segment.
+
+    Walks the full marker structure, including scan (SOS) data and any markers
+    that follow it, dropping APPn/COM metadata everywhere and truncating at the
+    end-of-image marker so appended images or trailing bytes are discarded.
+    Raises ValueError on anything that does not parse as a JPEG, so
+    unsanitizable uploads are rejected rather than written.
     """
     if body[:2] != b"\xff\xd8":
         raise ValueError("Upload is not a valid JPEG image")
+    length_total = len(body)
     output = bytearray(b"\xff\xd8")
     index = 2
-    while index + 4 <= len(body):
+    while index + 2 <= length_total:
         if body[index] != 0xFF:
             raise ValueError("Upload is not a valid JPEG image")
         marker = body[index + 1]
         if marker == 0xFF:
             index += 1  # fill byte
             continue
-        if marker == 0xDA:  # SOS: entropy-coded data follows, copy the rest
-            output += body[index:]
+        if marker == 0xD9:  # EOI: stop; drop anything appended after it
+            output += b"\xff\xd9"
             return bytes(output)
+        if marker in JPEG_STANDALONE_MARKERS:
+            output += body[index : index + 2]
+            index += 2
+            continue
+        if index + 4 > length_total:
+            raise ValueError("Upload is not a valid JPEG image")
         length = int.from_bytes(body[index + 2 : index + 4], "big")
         segment_end = index + 2 + length
-        if length < 2 or segment_end > len(body):
+        if length < 2 or segment_end > length_total:
             raise ValueError("Upload is not a valid JPEG image")
-        if marker not in JPEG_METADATA_MARKERS:
+        payload = bytes(body[index + 4 : segment_end])
+        if marker == 0xDA:  # SOS: keep the header, then copy entropy-coded data
+            output += body[index:segment_end]
+            scan_start = segment_end
+            cursor = scan_start
+            while True:
+                nxt = body.find(b"\xff", cursor)
+                if nxt == -1 or nxt + 1 >= length_total:
+                    raise ValueError("Upload is not a valid JPEG image")
+                following = body[nxt + 1]
+                if following == 0x00 or 0xD0 <= following <= 0xD7:
+                    cursor = nxt + 2  # byte-stuffing or restart marker
+                    continue
+                output += body[scan_start:nxt]  # scan bytes, up to next marker
+                index = nxt
+                break
+            continue
+        if marker not in JPEG_METADATA_MARKERS or _keep_jpeg_app_segment(
+            marker, payload
+        ):
             output += body[index:segment_end]
         index = segment_end
     raise ValueError("Upload is not a valid JPEG image")
 
 
 def sanitize_png(body):
-    """Return the PNG with tEXt/zTXt/iTXt/eXIf/tIME chunks removed."""
+    """Return the PNG with only rendering-relevant chunks (allowlist)."""
     if not body.startswith(PNG_SIGNATURE):
         raise ValueError("Upload is not a valid PNG image")
     output = bytearray(PNG_SIGNATURE)
@@ -654,7 +709,7 @@ def sanitize_png(body):
         chunk_end = index + 12 + length  # length + type + data + CRC
         if chunk_end > len(body):
             raise ValueError("Upload is not a valid PNG image")
-        if chunk_type not in PNG_METADATA_CHUNKS:
+        if chunk_type in PNG_KEEP_CHUNKS:
             output += body[index:chunk_end]
         if chunk_type == b"IEND":
             return bytes(output)
@@ -670,33 +725,36 @@ def sanitize_image(content_type, body):
     raise ValueError("Only JPEG and PNG uploads can be sanitized")
 
 
-def ensure_git_exclude(project_dir):
-    """Keep .ai-uploads/ out of git in the selected project, if it is a repo."""
-    git_dir = project_dir / ".git"
-    if not git_dir.is_dir():
+def ensure_upload_gitignore(upload_dir):
+    """Keep uploaded files out of git for any repository layout.
+
+    A `*` .gitignore inside .ai-uploads/ makes git ignore every file there
+    (including itself), whether the selected project is a repo root, a nested
+    subdirectory, a linked worktree, or a submodule. This is self-contained in
+    the private uploads directory and never touches the repo's tracked files.
+    """
+    marker = upload_dir / ".gitignore"
+    if marker.exists():
         return
-    exclude = git_dir / "info" / "exclude"
     try:
-        existing = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
-        if UPLOAD_GIT_EXCLUDE_ENTRY in existing.splitlines():
-            return
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        with exclude.open("a", encoding="utf-8") as stream:
-            if existing and not existing.endswith("\n"):
-                stream.write("\n")
-            stream.write(UPLOAD_GIT_EXCLUDE_ENTRY + "\n")
+        marker.write_text("*\n", encoding="utf-8")
     except OSError:
         pass
 
 
 def cleanup_uploads(upload_dir, max_age=UPLOAD_MAX_AGE_SECONDS):
     """Delete uploaded files older than max_age seconds."""
-    if not upload_dir.is_dir():
+    if upload_dir.is_symlink() or not upload_dir.is_dir():
         return
     cutoff = time.time() - max_age
     for item in upload_dir.iterdir():
         try:
-            if item.is_file() and item.stat().st_mtime < cutoff:
+            if (
+                not item.is_symlink()
+                and item.is_file()
+                and item.name != ".gitignore"
+                and item.stat().st_mtime < cutoff
+            ):
                 item.unlink()
         except OSError:
             continue
@@ -707,7 +765,7 @@ def cleanup_all_uploads():
         upload_dirs = [PROJECTS_PATH / UPLOAD_DIR_NAME] + [
             item / UPLOAD_DIR_NAME
             for item in PROJECTS_PATH.iterdir()
-            if item.is_dir()
+            if item.is_dir() and not item.is_symlink()
         ]
     except OSError:
         return
@@ -736,7 +794,7 @@ def attach_upload(session_name, filename, content_type, body):
     project_dir = PROJECTS_PATH / ("" if project == "." else project)
     upload_dir = project_dir / UPLOAD_DIR_NAME
     upload_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    ensure_git_exclude(project_dir)
+    ensure_upload_gitignore(upload_dir)
     stem = re.sub(r"[^a-zA-Z0-9_.-]+", "-", Path(filename).stem).strip(".-")
     stem = (stem or "image")[:48]
     saved_name = f"{int(time.time())}-{uuid.uuid4().hex[:6]}-{stem}{suffix}"

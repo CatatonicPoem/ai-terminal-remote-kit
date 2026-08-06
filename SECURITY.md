@@ -15,12 +15,16 @@ Required deployment rules:
 - Keep `.env`, browser profiles, screenshots, logs, uploads, SSH material,
   terminal transcripts, and generated test reports out of source control.
 
-Uploaded photos are re-encoded in the browser and metadata-stripped again on
-the server, so EXIF/GPS data never reaches disk; raw formats other than JPEG
-and PNG are rejected. Uploads live in `<project>/.ai-uploads/` with private
-permissions, are auto-excluded from git via that repo's `.git/info/exclude`,
-and are deleted after 24 hours. Note that submitting the inserted prompt may
-send the image to the configured AI provider.
+Uploaded photos are re-encoded through a canvas in the browser before upload,
+which strips EXIF/GPS and other metadata on the device — this is the primary
+guarantee. The server independently re-parses each JPEG and PNG and drops all
+metadata segments as a backstop (keeping only rendering-relevant data and
+truncating any bytes appended after the image), and rejects anything it cannot
+sanitize as well as any format other than JPEG or PNG. Uploads live in
+`<project>/.ai-uploads/` with private permissions, are kept out of git by a
+`*` `.gitignore` inside that directory, and are deleted after 24 hours. Note
+that submitting the inserted prompt may send the image to the configured AI
+provider.
 - Treat access to the dashboard as equivalent to local terminal access.
 
 The Origin check reduces cross-site request attacks; it is not user

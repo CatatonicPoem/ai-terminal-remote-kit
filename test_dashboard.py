@@ -192,23 +192,75 @@ class UploadHygieneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "valid PNG"):
             dashboard.sanitize_image("image/png", b"\xff\xd8\xff\xd9")
 
-    def test_git_exclude_entry_is_written_exactly_once(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            project_dir = Path(temporary_directory)
-            (project_dir / ".git").mkdir()
-            dashboard.ensure_git_exclude(project_dir)
-            dashboard.ensure_git_exclude(project_dir)
-            exclude = project_dir / ".git" / "info" / "exclude"
-            self.assertEqual(
-                exclude.read_text(encoding="utf-8").splitlines().count(".ai-uploads/"),
-                1,
-            )
+    def test_jpeg_restart_marker_cannot_smuggle_exif(self) -> None:
+        # A standalone RST marker before an APP1 segment used to desync the
+        # length walk and let the whole EXIF block through verbatim.
+        body = (
+            b"\xff\xd8"
+            + b"\xff\xd0"  # RST0: no length field
+            + self.jpeg_segment(0xE1, b"Exif\x00\x00SYNTHETIC-GPS-PAYLOAD")
+            + self.jpeg_segment(0xDA, b"\x01\x00")
+            + b"\x12\x34\xff\xd9"
+        )
+        sanitized = dashboard.sanitize_image("image/jpeg", body)
+        self.assertNotIn(b"SYNTHETIC-GPS-PAYLOAD", sanitized)
+        self.assertNotIn(b"Exif", sanitized)
 
-    def test_git_exclude_is_skipped_outside_git_repositories(self) -> None:
+    def test_jpeg_drops_data_appended_after_end_of_image(self) -> None:
+        # Motion-photo / MPF files append a second image with its own GPS after
+        # the first frame's EOI; nothing past EOI may survive.
+        second_image = (
+            b"\xff\xd8"
+            + self.jpeg_segment(0xE1, b"Exif\x00\x00APPENDED-SECOND-IMAGE-GPS")
+            + self.jpeg_segment(0xDA, b"\x01\x00")
+            + b"\x00\xff\xd9"
+        )
+        body = (
+            b"\xff\xd8"
+            + self.jpeg_segment(0xDA, b"\x01\x00")
+            + b"\x12\x34\xff\xd9"
+            + second_image
+            + b"TRAILING-BLOB"
+        )
+        sanitized = dashboard.sanitize_image("image/jpeg", body)
+        self.assertNotIn(b"APPENDED-SECOND-IMAGE-GPS", sanitized)
+        self.assertNotIn(b"TRAILING-BLOB", sanitized)
+        self.assertTrue(sanitized.endswith(b"\xff\xd9"))
+
+    def test_jpeg_drops_oversized_app0_and_app14_payloads(self) -> None:
+        body = (
+            b"\xff\xd8"
+            + self.jpeg_segment(0xE0, b"JFIF\x00" + b"HIDDEN-IN-APP0" * 4)
+            + self.jpeg_segment(0xEE, b"Adobe" + b"HIDDEN-IN-APP14" * 4)
+            + self.jpeg_segment(0xDA, b"\x01\x00")
+            + b"\x12\x34\xff\xd9"
+        )
+        sanitized = dashboard.sanitize_image("image/jpeg", body)
+        self.assertNotIn(b"HIDDEN-IN-APP0", sanitized)
+        self.assertNotIn(b"HIDDEN-IN-APP14", sanitized)
+
+    def test_png_allowlist_drops_iccp_and_unknown_chunks(self) -> None:
+        body = (
+            b"\x89PNG\r\n\x1a\n"
+            + self.png_chunk(b"IHDR", bytes(13))
+            + self.png_chunk(b"iCCP", b"name\x00\x00DEVICE-PROFILE-TEXT")
+            + self.png_chunk(b"prVw", b"PRIVATE-CHUNK-PAYLOAD")
+            + self.png_chunk(b"IDAT", b"\x00")
+            + self.png_chunk(b"IEND", b"")
+        )
+        sanitized = dashboard.sanitize_image("image/png", body)
+        self.assertNotIn(b"DEVICE-PROFILE-TEXT", sanitized)
+        self.assertNotIn(b"PRIVATE-CHUNK-PAYLOAD", sanitized)
+        self.assertIn(self.png_chunk(b"IDAT", b"\x00"), sanitized)
+
+    def test_upload_gitignore_is_written_once_for_any_layout(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
-            project_dir = Path(temporary_directory)
-            dashboard.ensure_git_exclude(project_dir)
-            self.assertFalse((project_dir / ".git").exists())
+            upload_dir = Path(temporary_directory) / ".ai-uploads"
+            upload_dir.mkdir()
+            dashboard.ensure_upload_gitignore(upload_dir)
+            dashboard.ensure_upload_gitignore(upload_dir)
+            marker = upload_dir / ".gitignore"
+            self.assertEqual(marker.read_text(encoding="utf-8"), "*\n")
 
     def test_cleanup_removes_only_uploads_older_than_a_day(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
